@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    BEISPIEL-Spielinhalte.
+
+    Die echten Spielinhalte sind nicht im Repository enthalten. Lege deine eigenen Inhalte unter
+    app/src/main/res/xml/game_content_structured.xml ab (die Datei ist per .gitignore ausgeschlossen).
+    Solange diese Datei fehlt, wird beim Build automatisch diese Beispieldatei verwendet.
+
+    Gemeinsame Attribute:
+      category = 0 (lustig), 1 (intim), 2 (nicht jugendfrei)
+      gender   = "m" nur für Männer, "w" nur für Frauen, ohne Attribut = für alle
+    Platzhalter im Text:
+      %s = beliebiger Spieler, %m = männlicher Spieler, %w = weiblicher Spieler,
+      %a = Spieler anderen Geschlechts
+-->
+<gameContent>
+    <!-- Wahrheit: altShots = Shots als Alternative, altRemove = Kleidungsstücke als Alternative -->
+    <truths>
+        <question altShots="1" altRemove="0" category="0">Beispiel-Wahrheitsfrage</question>
+        <question altShots="1" altRemove="0" category="0">Beispiel-Wahrheitsfrage über %s</question>
+    </truths>
+
+    <!-- Pflicht: altShots/altRemove wie bei Wahrheit -->
+    <dares>
+        <dare altShots="1" altRemove="0" category="0">Beispiel-Pflichtaufgabe</dare>
+        <dare altShots="1" altRemove="0" category="0">Beispiel-Pflichtaufgabe mit %s</dare>
+    </dares>
+
+    <!-- Pflicht auf Zeit: seconds = Zeit in Sekunden -->
+    <timedDares>
+        <timedDare seconds="30" altShots="1" altRemove="0" category="0">Beispiel-Pflichtaufgabe auf Zeit</timedDare>
+    </timedDares>
+
+    <!-- Wer würde eher: loserShots = Schlücke für die gewählte Person -->
+    <whoWould>
+        <item loserShots="1" category="0">Beispiel: Wer würde eher …?</item>
+    </whoWould>
+
+    <!-- Ich hab noch nie: shots = Anzahl Schlücke -->
+    <nevers>
+        <item shots="1" category="0">Beispiel: Ich hab noch nie …</item>
+    </nevers>
+
+    <!-- Trinkspiel: shots = Anzahl Schlücke -->
+    <drinkingGames>
+        <item shots="1" category="0">Beispiel-Trinkspiel</item>
+    </drinkingGames>
+
+    <!-- Aufgaben auf Zeit: penaltyShots/penaltyRemove = Strafe bei Verweigerung -->
+    <timedTasks>
+        <timed seconds="30" penaltyShots="1" penaltyRemove="0" category="0">Beispiel-Gruppenaufgabe auf Zeit</timed>
+    </timedTasks>
+
+    <!-- Gruppenaufgaben: penaltyShots/penaltyRemove = Strafe bei Verweigerung -->
+    <groupTasks>
+        <item penaltyShots="1" penaltyRemove="0" category="0">Beispiel-Gruppenaufgabe</item>
+    </groupTasks>
+
+    <!-- Regeln: rounds = Anzahl Runden, die die Regel gilt -->
+    <rules>
+        <rule rounds="5" category="0">Beispielregel</rule>
+    </rules>
+
+    <!-- Geheime Abstimmung: penaltyShots/penaltyRemove = Strafe für den "Gewinner" -->
+    <secretVoting>
+        <vote penaltyShots="1" penaltyRemove="0" category="0">Beispiel: Wer von euch …?</vote>
+    </secretVoting>
+
+    <!-- Geheime Umfrage (Ja/Nein) -->
+    <secretPolls>
+        <poll category="0">Beispiel: Hast du schon einmal …?</poll>
+    </secretPolls>
+</gameContent>
