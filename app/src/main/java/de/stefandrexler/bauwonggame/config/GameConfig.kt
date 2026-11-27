@@ -58,10 +58,10 @@ object GameConfig {
     const val WEIGHT_TRUTH_OR_DARE = 0.7
 
     /** Wahrscheinlichkeit für "Wer würde eher" */
-    const val WEIGHT_WHO_WOULD_RATHER = 0.5
+    const val WEIGHT_WHO_WOULD_RATHER = 0.4
 
     /** Wahrscheinlichkeit für "Ich hab noch nie" */
-    const val WEIGHT_NEVER_HAVE_I_EVER = 0.5
+    const val WEIGHT_NEVER_HAVE_I_EVER = 0.4
 
     /** Wahrscheinlichkeit für "Trinkspiel" */
     const val WEIGHT_DRINKING_GAME = 0.3
@@ -70,31 +70,31 @@ object GameConfig {
     const val WEIGHT_TASKS = 0.3
 
     /** Wahrscheinlichkeit für "Zeitaufgaben" */
-    const val WEIGHT_TIMED_TASKS = 0.2
+    const val WEIGHT_TIMED_TASKS = 0.12
 
     /** Wahrscheinlichkeit für den Start einer "Aufgabenkette" (Folgeschritte kommen automatisch) */
-    const val WEIGHT_TASK_CHAINS = 0.15
+    const val WEIGHT_TASK_CHAINS = 0.2
 
     /** Wahrscheinlichkeit für "Regeln" */
-    const val WEIGHT_RULES = 0.1
+    const val WEIGHT_RULES = 0.12
 
     /** Wahrscheinlichkeit für "Geheime Abstimmung" */
-    const val WEIGHT_SECRET_VOTING = 0.1
+    const val WEIGHT_SECRET_VOTING = 0.15
 
     /** Wahrscheinlichkeit für "Geheime Umfrage" */
-    const val WEIGHT_SECRET_POLLS = 0.1
+    const val WEIGHT_SECRET_POLLS = 0.15
 
     /** Wahrscheinlichkeit für "Würdest du lieber" */
-    const val WEIGHT_EITHER_OR = 0.4
+    const val WEIGHT_EITHER_OR = 0.3
 
     /** Wahrscheinlichkeit für "Bombe" (sehr selten) */
-    const val WEIGHT_BOMB = 0.05
+    const val WEIGHT_BOMB = 0.08
 
     /** Wahrscheinlichkeit für "Schätzfrage" (sehr selten) */
-    const val WEIGHT_ESTIMATE = 0.05
+    const val WEIGHT_ESTIMATE = 0.07
 
     /** Mindestanzahl Runden zwischen zwei Auftritten von Bombe bzw. Schätzfrage */
-    const val RARE_MODE_COOLDOWN_ROUNDS = 20
+    const val RARE_MODE_COOLDOWN_ROUNDS = 15
 
     /** Wahrscheinlichkeit für "Anonyme Fragen Input" (wenn verfügbar) */
     const val WEIGHT_ANONYMOUS_QUESTIONS_INPUT = 0.06

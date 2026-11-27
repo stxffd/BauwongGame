@@ -98,6 +98,9 @@ object GameEngine {
     private var lastBombRound = Int.MIN_VALUE / 2
     private var lastEstimateRound = Int.MIN_VALUE / 2
 
+    // Zuletzt ausgeloster Modus - derselbe Modus kommt nicht zweimal direkt hintereinander
+    private var lastMode: String? = null
+
     // Fairer Spielerwechsel: jeder ist einmal dran, bevor jemand zum zweiten Mal drankommt
     private val playersThisCycle = mutableSetOf<Person>()
     private var lastPlayer: Person? = null
@@ -394,6 +397,7 @@ object GameEngine {
         pendingChainSteps.clear()
         lastBombRound = Int.MIN_VALUE / 2
         lastEstimateRound = Int.MIN_VALUE / 2
+        lastMode = null
         playersThisCycle.clear()
         lastPlayer = null
         playerTruthDareStreak.clear()
@@ -420,6 +424,7 @@ object GameEngine {
         put("used", JSONObject().apply { usedSets.forEach { (key, set) -> put(key, JSONArray(set.toList())) } })
         put("lastBombRound", lastBombRound)
         put("lastEstimateRound", lastEstimateRound)
+        lastMode?.let { put("lastMode", it) }
         put("playersThisCycle", JSONArray().apply { playersThisCycle.forEach { put(personToJson(it)) } })
         lastPlayer?.let { put("lastPlayer", personToJson(it)) }
         put("streaks", JSONObject().apply {
@@ -467,6 +472,7 @@ object GameEngine {
 
             lastBombRound = o.optInt("lastBombRound", Int.MIN_VALUE / 2)
             lastEstimateRound = o.optInt("lastEstimateRound", Int.MIN_VALUE / 2)
+            lastMode = if (o.has("lastMode")) o.getString("lastMode") else null
 
             playersThisCycle.clear()
             o.optJSONArray("playersThisCycle")?.let { arr ->
@@ -1091,7 +1097,25 @@ object GameEngine {
 
 
     /** Ein Spielmodus, der in dieser Runde gezogen werden kann. */
-    private class Candidate(val weight: Double, val create: () -> GameContent?)
+    private class Candidate(val mode: String, val weight: Double, val create: () -> GameContent?)
+
+    /**
+     * Lost gewichtet einen Modus aus [candidates] und erzeugt dessen Inhalt. Liefert ein Modus
+     * keinen Inhalt, wird unter den übrigen neu gelost. Merkt sich den gezogenen Modus in [lastMode].
+     */
+    private fun drawContent(candidates: List<Candidate>): GameContent? {
+        val remaining = candidates.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val candidate = weightedRandomSelect(remaining.map { it to it.weight })
+            val content = candidate.create()
+            if (content != null) {
+                lastMode = candidate.mode
+                return content
+            }
+            remaining.remove(candidate)
+        }
+        return null
+    }
 
     fun nextContent(): GameContent? {
         // Prüfe ob mindestens 2 Spieler vorhanden sind
@@ -1121,16 +1145,14 @@ object GameEngine {
         }
 
         // Erst den Modus auslosen, dann Inhalt (und ggf. Spieler) nur für diesen Modus ziehen.
-        // Liefert ein Modus keinen Inhalt, wird unter den übrigen neu gelost.
-        val candidates = buildCandidates(players).toMutableList()
-        while (candidates.isNotEmpty()) {
-            val candidate = weightedRandomSelect(candidates.map { it to it.weight })
-            val content = candidate.create()
-            if (content != null) {
-                currentContent = content
-                return content
-            }
-            candidates.remove(candidate)
+        // Für Abwechslung kommt derselbe Modus nicht zweimal hintereinander - nur wenn kein
+        // anderer Modus Inhalt liefert, darf der letzte Modus wiederholt werden.
+        val candidates = buildCandidates(players)
+        val content = drawContent(candidates.filter { it.mode != lastMode })
+            ?: drawContent(candidates.filter { it.mode == lastMode })
+        if (content != null) {
+            currentContent = content
+            return content
         }
 
         onCategoryExhausted?.invoke("Keine Spielinhalte verfügbar! Bitte aktiviere mindestens einen Spielmodus und eine Kategorie in den Einstellungen.")
@@ -1152,7 +1174,7 @@ object GameEngine {
         // Anonyme Fragen eingeben - frühestens ROUND_ANONYMOUS_QUESTIONS_INPUT Runden nach der letzten Eingabe
         if (settings.enableAnonymousQuestions &&
             round - lastAnonymousQuestionsInputRound >= GameConfig.ROUND_ANONYMOUS_QUESTIONS_INPUT) {
-            candidates += Candidate(GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT) {
+            candidates += Candidate("ANONYMOUS_QUESTIONS_INPUT", GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT) {
                 lastAnonymousQuestionsInputRound = round
                 AnonymousQuestionExplanation(getNextContent = { createAnonymousQuestionFlow(players) })
             }
@@ -1161,7 +1183,7 @@ object GameEngine {
         // Eigene Aufgaben eingeben - frühestens ROUND_CUSTOM_TASKS_INPUT Runden nach der letzten Eingabe
         if (settings.enableCustomTasks &&
             round - lastCustomTasksInputRound >= GameConfig.ROUND_CUSTOM_TASKS_INPUT) {
-            candidates += Candidate(GameConfig.WEIGHT_CUSTOM_TASKS_INPUT) {
+            candidates += Candidate("CUSTOM_TASKS_INPUT", GameConfig.WEIGHT_CUSTOM_TASKS_INPUT) {
                 lastCustomTasksInputRound = round
                 CustomTaskExplanation(onStart = { createCustomTaskPrompt(players, 0) })
             }
@@ -1169,7 +1191,7 @@ object GameEngine {
 
         // Wahrheit oder Pflicht - immer verfügbar; der Spieler wird erst bei Auswahl bestimmt
         if (settings.enableTruthOrDare) {
-            candidates += Candidate(GameConfig.WEIGHT_TRUTH_OR_DARE) {
+            candidates += Candidate("TRUTH_OR_DARE", GameConfig.WEIGHT_TRUTH_OR_DARE) {
                 val player = getNextPlayer()
                 TruthOrDareChoice(
                     person = player,
@@ -1190,7 +1212,7 @@ object GameEngine {
 
         // Wer würde eher
         if (settings.enableWhoWouldRather && unlocked(GameConfig.ROUND_WHO_WOULD_RATHER)) {
-            candidates += Candidate(GameConfig.WEIGHT_WHO_WOULD_RATHER) {
+            candidates += Candidate("WHO_WOULD_RATHER", GameConfig.WEIGHT_WHO_WOULD_RATHER) {
                 pickUnused(structuredWhoWould, usedWhoWould) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("WhoWouldRather", WouldYouRatherContent(item.text, item.loserShots), ::WhoWouldRatherExplanation)
                 }
@@ -1199,7 +1221,7 @@ object GameEngine {
 
         // Würdest du lieber A oder B
         if (settings.enableEitherOr && unlocked(GameConfig.ROUND_EITHER_OR)) {
-            candidates += Candidate(GameConfig.WEIGHT_EITHER_OR) {
+            candidates += Candidate("EITHER_OR", GameConfig.WEIGHT_EITHER_OR) {
                 pickUnused(structuredEitherOr, usedEitherOr) { isCategoryMatch(it.category) }?.let { item ->
                     // %p/%q sollen in beiden Optionen dieselbe Person sein
                     val (main, partner) = if (usesFixedPlayers(item.optionA) || usesFixedPlayers(item.optionB)) {
@@ -1222,7 +1244,7 @@ object GameEngine {
         // Bombe - sehr selten, mit Abklingzeit
         if (settings.enableBomb && unlocked(GameConfig.ROUND_BOMB) &&
             round - lastBombRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
-            candidates += Candidate(GameConfig.WEIGHT_BOMB) {
+            candidates += Candidate("BOMB", GameConfig.WEIGHT_BOMB) {
                 pickUnused(structuredBombs, usedBombs) { isCategoryMatch(it.category) }?.let { item ->
                     lastBombRound = round
                     val minSeconds = item.minSeconds.coerceAtLeast(1)
@@ -1241,7 +1263,7 @@ object GameEngine {
         // Schätzfrage - sehr selten, mit Abklingzeit
         if (settings.enableEstimates && unlocked(GameConfig.ROUND_ESTIMATE) &&
             round - lastEstimateRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
-            candidates += Candidate(GameConfig.WEIGHT_ESTIMATE) {
+            candidates += Candidate("ESTIMATE", GameConfig.WEIGHT_ESTIMATE) {
                 pickUnused(structuredEstimates, usedEstimates) { isCategoryMatch(it.category) }?.let { item ->
                     lastEstimateRound = round
                     val answer = if (item.unit.isEmpty()) item.answer else "${item.answer} ${item.unit}"
@@ -1259,7 +1281,7 @@ object GameEngine {
 
         // Ich hab noch nie
         if (settings.enableNeverHaveIEver && unlocked(GameConfig.ROUND_NEVER_HAVE_I_EVER)) {
-            candidates += Candidate(GameConfig.WEIGHT_NEVER_HAVE_I_EVER) {
+            candidates += Candidate("NEVER_HAVE_I_EVER", GameConfig.WEIGHT_NEVER_HAVE_I_EVER) {
                 pickUnused(structuredNevers, usedNevers) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("NeverHaveIEver", NeverHaveIEverContent(item.text, item.shots), ::NeverHaveIEverExplanation)
                 }
@@ -1268,7 +1290,7 @@ object GameEngine {
 
         // Trinkspiel
         if (settings.enableDrinkingGame && unlocked(GameConfig.ROUND_DRINKING_GAME)) {
-            candidates += Candidate(GameConfig.WEIGHT_DRINKING_GAME) {
+            candidates += Candidate("DRINKING_GAME", GameConfig.WEIGHT_DRINKING_GAME) {
                 pickUnused(structuredDrinking, usedDrinks) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("DrinkingGame", DrinkingGameContent(item.text, item.shots), ::DrinkingGameExplanation)
                 }
@@ -1277,7 +1299,7 @@ object GameEngine {
 
         // Aufgaben
         if (settings.enableTasks && unlocked(GameConfig.ROUND_TASKS)) {
-            candidates += Candidate(GameConfig.WEIGHT_TASKS) {
+            candidates += Candidate("TASKS", GameConfig.WEIGHT_TASKS) {
                 pickUnused(structuredGroupTasks, usedTasks) { isCategoryMatch(it.category) }?.let { item ->
                     val content = TaskContent(replacePlaceholders(item.text), item.penaltyShots, item.penaltyRemove)
                     withExplanation("Task", content, ::TaskExplanation)
@@ -1287,7 +1309,7 @@ object GameEngine {
 
         // Aufgaben auf Zeit
         if (settings.enableTimedTasks && unlocked(GameConfig.ROUND_TIMED_TASKS)) {
-            candidates += Candidate(GameConfig.WEIGHT_TIMED_TASKS) {
+            candidates += Candidate("TIMED_TASKS", GameConfig.WEIGHT_TIMED_TASKS) {
                 pickUnused(structuredTimed, usedTimedTasks) { isCategoryMatch(it.category) }?.let { item ->
                     val content = TimedTaskContent(replacePlaceholders(item.text), item.seconds, item.penaltyShots, item.penaltyRemove)
                     withExplanation("TimedTask", content, ::TimedTaskExplanation)
@@ -1297,7 +1319,7 @@ object GameEngine {
 
         // Aufgabenketten - nur wenn gerade keine andere Kette läuft
         if (settings.enableTasks && pendingChainSteps.isEmpty() && unlocked(GameConfig.ROUND_TASK_CHAINS)) {
-            candidates += Candidate(GameConfig.WEIGHT_TASK_CHAINS) {
+            candidates += Candidate("TASK_CHAINS", GameConfig.WEIGHT_TASK_CHAINS) {
                 pickUnused(structuredChains, usedChains) { isCategoryMatch(it.category) }?.let { chain ->
                     val first = startChain(chain, round)
                     withExplanation("Task", chainStepContent(first), ::TaskExplanation)
@@ -1307,7 +1329,7 @@ object GameEngine {
 
         // Regeln - nur wenn gerade keine andere Regel aktiv ist
         if (settings.enableRules && currentRule == null && unlocked(GameConfig.ROUND_RULES)) {
-            candidates += Candidate(GameConfig.WEIGHT_RULES) {
+            candidates += Candidate("RULES", GameConfig.WEIGHT_RULES) {
                 pickUnused(structuredRules, usedRules) { isCategoryMatch(it.category) }?.let { item ->
                     val text = replacePlaceholders(item.text)
                     val rounds = if (item.rounds > 0) item.rounds else GameConfig.DEFAULT_RULE_ROUNDS
@@ -1321,7 +1343,7 @@ object GameEngine {
 
         // Geheime Abstimmung - nur wenn mindestens 3 Spieler
         if (settings.enableSecretVoting && players.size >= 3 && unlocked(GameConfig.ROUND_SECRET_VOTING)) {
-            candidates += Candidate(GameConfig.WEIGHT_SECRET_VOTING) {
+            candidates += Candidate("SECRET_VOTING", GameConfig.WEIGHT_SECRET_VOTING) {
                 pickUnused(structuredSecretVoting, usedSecretVoting) { isCategoryMatch(it.category) }?.let { vote ->
                     val penalty = SecretVotingPenalty(vote.penaltyShots, vote.penaltyRemove)
                     withExplanation("SecretVoting", createSecretVotingFlow(vote.question, players, penalty), ::SecretVotingExplanation)
@@ -1331,7 +1353,7 @@ object GameEngine {
 
         // Geheime Umfrage (Ja/Nein) - jeder stimmt geheim ab
         if (settings.enableSecretPolls && unlocked(GameConfig.ROUND_SECRET_POLLS)) {
-            candidates += Candidate(GameConfig.WEIGHT_SECRET_POLLS) {
+            candidates += Candidate("SECRET_POLLS", GameConfig.WEIGHT_SECRET_POLLS) {
                 pickUnused(structuredSecretPolls, usedSecretPolls) { isCategoryMatch(it.category) }?.let { poll ->
                     withExplanation("SecretPoll", createSecretPollFlow(poll.question, players.size), ::SecretPollExplanation)
                 }
