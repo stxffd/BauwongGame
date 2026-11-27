@@ -13,14 +13,35 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import de.stefandrexler.bauwonggame.model.Settings
+import de.stefandrexler.bauwonggame.ui.components.ConfirmDeleteDialog
+import de.stefandrexler.bauwonggame.ui.components.DeleteButton
 import de.stefandrexler.bauwonggame.ui.theme.*
 
 @Composable
 fun SettingsScreen(
     settings: Settings,
-    onSettingsChange: (Settings) -> Unit
+    onSettingsChange: (Settings) -> Unit,
+    onResetGame: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    if (showResetDialog) {
+        ConfirmDeleteDialog(
+            title = "Spielstand löschen?",
+            message = "Alle bereits gezeigten Aufgaben werden wieder freigegeben, die Runde beginnt bei 1 und aktive Regeln sowie gesammelte anonyme Fragen und eigene Aufgaben werden verworfen. Spieler und Einstellungen bleiben erhalten.",
+            onConfirm = {
+                onResetGame()
+                showResetDialog = false
+                Toast.makeText(context, "Spielstand gelöscht", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showResetDialog = false }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -110,6 +131,21 @@ fun SettingsScreen(
                 onCheckedChange = { onSettingsChange(settings.copy(enableSecretPolls = it)) }
             )
             SettingsSwitch(
+                title = "Würdest du lieber",
+                checked = settings.enableEitherOr,
+                onCheckedChange = { onSettingsChange(settings.copy(enableEitherOr = it)) }
+            )
+            SettingsSwitch(
+                title = "Schätzfragen",
+                checked = settings.enableEstimates,
+                onCheckedChange = { onSettingsChange(settings.copy(enableEstimates = it)) }
+            )
+            SettingsSwitch(
+                title = "Bombe",
+                checked = settings.enableBomb,
+                onCheckedChange = { onSettingsChange(settings.copy(enableBomb = it)) }
+            )
+            SettingsSwitch(
                 title = "Anonyme Fragen",
                 checked = settings.enableAnonymousQuestions,
                 onCheckedChange = { onSettingsChange(settings.copy(enableAnonymousQuestions = it)) }
@@ -129,6 +165,15 @@ fun SettingsScreen(
                 title = "Langsames Hinzufügen von Modi",
                 checked = settings.enableProgressiveMode,
                 onCheckedChange = { onSettingsChange(settings.copy(enableProgressiveMode = it)) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        SettingsSection(title = "Daten") {
+            DeleteButton(
+                text = "SPIELSTAND LÖSCHEN",
+                onClick = { showResetDialog = true }
             )
         }
 
@@ -189,7 +234,8 @@ fun SettingsScreenPreview() {
     BauwongGameTheme {
         SettingsScreen(
             settings = Settings(),
-            onSettingsChange = { }
+            onSettingsChange = { },
+            onResetGame = { }
         )
     }
 }

@@ -1,4 +1,4 @@
-﻿package de.stefandrexler.bauwonggame.game
+package de.stefandrexler.bauwonggame.game
 
 import android.content.Context
 import de.stefandrexler.bauwonggame.R
@@ -7,6 +7,12 @@ import de.stefandrexler.bauwonggame.model.Gender
 import de.stefandrexler.bauwonggame.model.Person
 import de.stefandrexler.bauwonggame.repo.PeopleRepository
 import de.stefandrexler.bauwonggame.repo.SettingsRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 
 /**
@@ -16,9 +22,30 @@ import org.xmlpull.v1.XmlPullParser
  */
 object GameEngine {
     private lateinit var appContext: Context
+    private var contentLoaded = false
+
+    // Kennung der geladenen Inhalte - ändern sich die Inhalte, passen gespeicherte Indizes nicht mehr
+    private var contentFingerprint = 0
 
     // Callback für Toast-Benachrichtigungen bei erschöpften Kategorien
     var onCategoryExhausted: ((String) -> Unit)? = null
+
+    private val _savedState = MutableStateFlow<String?>(null)
+
+    /** Serialisierter Spielstand nach jeder Änderung; wird von AppStorage dauerhaft gespeichert. */
+    val savedState: StateFlow<String?> = _savedState.asStateFlow()
+
+    /**
+     * Die zuletzt angezeigte Karte. Beim Zurückkehren ins Spiel (z. B. "Spiel fortsetzen" oder nach
+     * dem Drehen des Handys) wird sie erneut angezeigt, statt eine neue Runde zu ziehen.
+     * Jede neue Karte ist zugleich der Zeitpunkt, an dem der Spielstand gespeichert wird.
+     * (Die Karte selbst wird nicht gespeichert - nach einem App-Neustart kommt eine neue.)
+     */
+    var currentContent: GameContent? = null
+        set(value) {
+            field = value
+            publishState()
+        }
 
     // usage tracking to avoid repeats until exhaustion
     private val usedTruths = mutableSetOf<Int>()
@@ -32,7 +59,47 @@ object GameEngine {
     private val usedRules = mutableSetOf<Int>()
     private val usedSecretVoting = mutableSetOf<Int>()
     private val usedSecretPolls = mutableSetOf<Int>()
-    private val recentPlayers = mutableListOf<Person>()
+    private val usedEitherOr = mutableSetOf<Int>()
+    private val usedEstimates = mutableSetOf<Int>()
+    private val usedBombs = mutableSetOf<Int>()
+    private val usedChains = mutableSetOf<Int>()
+
+    // Für das Speichern: Name -> Menge der benutzten Indizes
+    private val usedSets: Map<String, MutableSet<Int>> = mapOf(
+        "truths" to usedTruths,
+        "dares" to usedDares,
+        "whoWould" to usedWhoWould,
+        "nevers" to usedNevers,
+        "drinks" to usedDrinks,
+        "tasks" to usedTasks,
+        "timedTasks" to usedTimedTasks,
+        "timedDares" to usedTimedDares,
+        "rules" to usedRules,
+        "secretVoting" to usedSecretVoting,
+        "secretPolls" to usedSecretPolls,
+        "eitherOr" to usedEitherOr,
+        "estimates" to usedEstimates,
+        "bombs" to usedBombs,
+        "chains" to usedChains,
+    )
+
+    // Noch ausstehende Schritte einer laufenden Aufgabenkette (Texte sind bereits aufgelöst)
+    private data class PendingChainStep(
+        val text: String,
+        val seconds: Int,
+        val penaltyShots: Int,
+        val penaltyRemove: Int,
+        val dueRound: Int
+    )
+    private val pendingChainSteps = mutableListOf<PendingChainStep>()
+
+    // Runde des letzten Auftritts der seltenen Modi (für die Abklingzeit)
+    private var lastBombRound = Int.MIN_VALUE / 2
+    private var lastEstimateRound = Int.MIN_VALUE / 2
+
+    // Fairer Spielerwechsel: jeder ist einmal dran, bevor jemand zum zweiten Mal drankommt
+    private val playersThisCycle = mutableSetOf<Person>()
+    private var lastPlayer: Person? = null
 
     // Anonyme Fragen die während des Spiels gestellt werden
     private val pendingAnonymousQuestions = mutableListOf<AnonymousQuestion>()
@@ -100,6 +167,10 @@ object GameEngine {
     private val structuredRules = mutableListOf<StructuredRule>()
     private val structuredSecretVoting = mutableListOf<StructuredSecretVote>()
     private val structuredSecretPolls = mutableListOf<StructuredSecretPoll>()
+    private val structuredEitherOr = mutableListOf<StructuredEitherOr>()
+    private val structuredEstimates = mutableListOf<StructuredEstimate>()
+    private val structuredBombs = mutableListOf<StructuredBomb>()
+    private val structuredChains = mutableListOf<StructuredChain>()
 
     // gender: null = alle, "m" = nur männlich, "w" = nur weiblich
     // category: 0 = funny (lustig), 1 = intimate (intim), 2 = adult (nicht jugendfrei)
@@ -114,10 +185,26 @@ object GameEngine {
     data class StructuredRule(val text: String, val rounds: Int = 0, val category: Int? = null)
     data class StructuredSecretVote(val question: String, val penaltyShots: Int = 0, val penaltyRemove: Int = 0, val category: Int? = null)
     data class StructuredSecretPoll(val question: String, val category: Int? = null)
+    data class StructuredEitherOr(val optionA: String, val optionB: String, val loser: EitherOrLoser = EitherOrLoser.MINORITY, val shots: Int = 0, val remove: Int = 0, val category: Int? = null)
+    data class StructuredEstimate(val question: String, val answer: String, val unit: String = "", val shots: Int = 0, val remove: Int = 0, val category: Int? = null)
+    data class StructuredBomb(val task: String, val minSeconds: Int, val maxSeconds: Int, val shots: Int = 0, val remove: Int = 0, val category: Int? = null)
+
+    /** Ein Schritt einer Aufgabenkette. seconds > 0 = Aufgabe auf Zeit; delay = Runden dazwischen (0 = direkt danach). */
+    data class StructuredChainStep(val text: String, val seconds: Int = 0, val penaltyShots: Int = 0, val penaltyRemove: Int = 0, val delay: Int = 0)
+    data class StructuredChain(val steps: List<StructuredChainStep>, val category: Int? = null)
 
     fun init(context: Context) {
+        // Nur einmal laden - sonst würden die Inhalte bei jedem Betreten des Spiels erneut angehängt
+        if (contentLoaded) return
         appContext = context.applicationContext
         loadStructuredContent()
+        contentFingerprint = listOf(
+            structuredTruths, structuredDares, structuredWhoWould, structuredNevers, structuredDrinking,
+            structuredTimed, structuredGroupTasks, structuredTimedDares, structuredRules,
+            structuredSecretVoting, structuredSecretPolls, structuredEitherOr, structuredEstimates, structuredBombs,
+            structuredChains
+        ).toString().hashCode()
+        contentLoaded = true
     }
 
     /** Load structured content from res/xml/game_content_structured.xml. If parsing fails or
@@ -128,12 +215,36 @@ object GameEngine {
         var eventType = parser.eventType
         var lastContainerTag: String? = null
 
+        // Aufgabenkette, die gerade eingelesen wird
+        var chainSteps: MutableList<StructuredChainStep>? = null
+        var chainCategory: Int? = null
+
         while (eventType != XmlPullParser.END_DOCUMENT) {
             when (eventType) {
+                XmlPullParser.END_TAG -> {
+                    if (parser.name == "chain") {
+                        chainSteps?.takeIf { it.isNotEmpty() }?.let { structuredChains.add(StructuredChain(it.toList(), chainCategory)) }
+                        chainSteps = null
+                    }
+                }
                 XmlPullParser.START_TAG -> {
                     val tag = parser.name
                     when (tag) {
-                        "truths", "dares", "whoWould", "nevers", "drinkingGames", "timedTasks", "timedDares", "groupTasks", "rules", "secretVoting", "secretPolls" -> {
+                        "chain" -> {
+                            chainCategory = parser.getAttributeValue(null, "category")?.toIntOrNull()
+                            chainSteps = mutableListOf()
+                        }
+                        "step" -> {
+                            val seconds = parser.getAttributeValue(null, "seconds")?.toIntOrNull() ?: 0
+                            val penaltyShots = parser.getAttributeValue(null, "penaltyShots")?.toIntOrNull() ?: 0
+                            val penaltyRemove = parser.getAttributeValue(null, "penaltyRemove")?.toIntOrNull() ?: 0
+                            val delay = parser.getAttributeValue(null, "delay")?.toIntOrNull() ?: 0
+                            val text = parser.nextText().trim()
+                            if (text.isNotEmpty()) {
+                                chainSteps?.add(StructuredChainStep(text, seconds, penaltyShots, penaltyRemove, delay.coerceAtLeast(0)))
+                            }
+                        }
+                        "truths", "dares", "whoWould", "nevers", "drinkingGames", "timedTasks", "timedDares", "groupTasks", "rules", "secretVoting", "secretPolls", "wouldYouRather", "estimates", "bombs" -> {
                             lastContainerTag = tag
                         }
                         "question" -> {
@@ -188,6 +299,44 @@ object GameEngine {
                                     val text = parser.nextText().trim()
                                     structuredGroupTasks.add(StructuredTask(text, penaltyShots, penaltyRemove, category))
                                 }
+                                "wouldYouRather" -> {
+                                    val optionA = parser.getAttributeValue(null, "optionA")?.trim().orEmpty()
+                                    val optionB = parser.getAttributeValue(null, "optionB")?.trim().orEmpty()
+                                    val loser = if (parser.getAttributeValue(null, "loser").equals("majority", ignoreCase = true)) {
+                                        EitherOrLoser.MAJORITY
+                                    } else {
+                                        EitherOrLoser.MINORITY
+                                    }
+                                    val shots = parser.getAttributeValue(null, "shots")?.toIntOrNull() ?: 0
+                                    val remove = parser.getAttributeValue(null, "remove")?.toIntOrNull() ?: 0
+                                    val category = parser.getAttributeValue(null, "category")?.toIntOrNull()
+                                    parser.nextText() // Element ist leer - Inhalt steht in den Attributen
+                                    if (optionA.isNotEmpty() && optionB.isNotEmpty()) {
+                                        structuredEitherOr.add(StructuredEitherOr(optionA, optionB, loser, shots, remove, category))
+                                    }
+                                }
+                                "estimates" -> {
+                                    val answer = parser.getAttributeValue(null, "answer")?.trim().orEmpty()
+                                    val unit = parser.getAttributeValue(null, "unit")?.trim().orEmpty()
+                                    val shots = parser.getAttributeValue(null, "shots")?.toIntOrNull() ?: 0
+                                    val remove = parser.getAttributeValue(null, "remove")?.toIntOrNull() ?: 0
+                                    val category = parser.getAttributeValue(null, "category")?.toIntOrNull()
+                                    val text = parser.nextText().trim()
+                                    if (text.isNotEmpty() && answer.isNotEmpty()) {
+                                        structuredEstimates.add(StructuredEstimate(text, answer, unit, shots, remove, category))
+                                    }
+                                }
+                                "bombs" -> {
+                                    val minSeconds = parser.getAttributeValue(null, "minSeconds")?.toIntOrNull() ?: GameConfig.BOMB_MIN_SECONDS
+                                    val maxSeconds = parser.getAttributeValue(null, "maxSeconds")?.toIntOrNull() ?: GameConfig.BOMB_MAX_SECONDS
+                                    val shots = parser.getAttributeValue(null, "shots")?.toIntOrNull() ?: 0
+                                    val remove = parser.getAttributeValue(null, "remove")?.toIntOrNull() ?: 0
+                                    val category = parser.getAttributeValue(null, "category")?.toIntOrNull()
+                                    val text = parser.nextText().trim()
+                                    if (text.isNotEmpty()) {
+                                        structuredBombs.add(StructuredBomb(text, minSeconds, maxSeconds, shots, remove, category))
+                                    }
+                                }
                             }
                         }
                         "timed" -> {
@@ -237,7 +386,16 @@ object GameEngine {
         usedRules.clear()
         usedSecretVoting.clear()
         usedSecretPolls.clear()
-        recentPlayers.clear()
+        usedEitherOr.clear()
+        usedEstimates.clear()
+        usedBombs.clear()
+        usedChains.clear()
+        pendingChainSteps.clear()
+        lastBombRound = Int.MIN_VALUE / 2
+        lastEstimateRound = Int.MIN_VALUE / 2
+        playersThisCycle.clear()
+        lastPlayer = null
+        playerTruthDareStreak.clear()
         shownExplanations.clear()
         pendingAnonymousQuestions.clear()
         pendingCustomTasks.clear()
@@ -246,35 +404,151 @@ object GameEngine {
         currentRound = 0
         lastAnonymousQuestionsInputRound = 0
         lastCustomTasksInputRound = 0
+        currentContent = null // zuletzt: speichert den zurückgesetzten Stand
     }
 
+    // ==================== Spielstand speichern / laden ====================
+
+    private fun publishState() {
+        _savedState.value = exportState()
+    }
+
+    private fun exportState(): String = JSONObject().apply {
+        put("fingerprint", contentFingerprint)
+        put("round", currentRound)
+        put("used", JSONObject().apply { usedSets.forEach { (key, set) -> put(key, JSONArray(set.toList())) } })
+        put("lastBombRound", lastBombRound)
+        put("lastEstimateRound", lastEstimateRound)
+        put("playersThisCycle", JSONArray().apply { playersThisCycle.forEach { put(personToJson(it)) } })
+        lastPlayer?.let { put("lastPlayer", personToJson(it)) }
+        put("streaks", JSONObject().apply {
+            playerTruthDareStreak.forEach { (name, s) -> put(name, JSONArray(listOf(s.consecutiveTruths, s.consecutiveDares))) }
+        })
+        put("explanations", JSONArray(shownExplanations.toList()))
+        put("anonymousQuestions", JSONArray().apply {
+            pendingAnonymousQuestions.forEach { put(JSONObject().put("target", it.targetName).put("question", it.question)) }
+        })
+        put("customTasks", JSONArray(pendingCustomTasks.toList()))
+        put("lastAnonymousInputRound", lastAnonymousQuestionsInputRound)
+        put("lastCustomInputRound", lastCustomTasksInputRound)
+        currentRule?.let { put("rule", it) }
+        put("ruleRoundsRemaining", ruleRoundsRemaining)
+        put("chainSteps", JSONArray().apply {
+            pendingChainSteps.forEach {
+                put(JSONObject()
+                    .put("text", it.text)
+                    .put("seconds", it.seconds)
+                    .put("shots", it.penaltyShots)
+                    .put("remove", it.penaltyRemove)
+                    .put("due", it.dueRound))
+            }
+        })
+    }.toString()
+
+    /**
+     * Stellt einen mit [savedState] gespeicherten Spielstand wieder her. [init] muss vorher
+     * aufgerufen worden sein. Haben sich die Inhalte seitdem geändert, werden nur die
+     * "bereits gezeigt"-Listen verworfen, der Rest bleibt erhalten.
+     */
+    fun restoreState(json: String) {
+        try {
+            val o = JSONObject(json)
+            currentRound = o.optInt("round")
+
+            usedSets.values.forEach { it.clear() }
+            if (o.optInt("fingerprint") == contentFingerprint) {
+                val used = o.optJSONObject("used")
+                usedSets.forEach { (key, set) ->
+                    used?.optJSONArray(key)?.let { arr -> for (i in 0 until arr.length()) set.add(arr.getInt(i)) }
+                }
+            }
+
+            lastBombRound = o.optInt("lastBombRound", Int.MIN_VALUE / 2)
+            lastEstimateRound = o.optInt("lastEstimateRound", Int.MIN_VALUE / 2)
+
+            playersThisCycle.clear()
+            o.optJSONArray("playersThisCycle")?.let { arr ->
+                for (i in 0 until arr.length()) playersThisCycle.add(personFromJson(arr.getJSONObject(i)))
+            }
+            lastPlayer = o.optJSONObject("lastPlayer")?.let { personFromJson(it) }
+
+            playerTruthDareStreak.clear()
+            o.optJSONObject("streaks")?.let { streaks ->
+                streaks.keys().forEach { name ->
+                    val arr = streaks.getJSONArray(name)
+                    playerTruthDareStreak[name] = TruthDareStreak(arr.getInt(0), arr.getInt(1))
+                }
+            }
+
+            shownExplanations.clear()
+            o.optJSONArray("explanations")?.let { arr ->
+                for (i in 0 until arr.length()) shownExplanations.add(arr.getString(i))
+            }
+
+            pendingAnonymousQuestions.clear()
+            o.optJSONArray("anonymousQuestions")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val q = arr.getJSONObject(i)
+                    pendingAnonymousQuestions.add(AnonymousQuestion(q.getString("target"), q.getString("question")))
+                }
+            }
+
+            pendingCustomTasks.clear()
+            o.optJSONArray("customTasks")?.let { arr ->
+                for (i in 0 until arr.length()) pendingCustomTasks.add(arr.getString(i))
+            }
+
+            lastAnonymousQuestionsInputRound = o.optInt("lastAnonymousInputRound")
+            lastCustomTasksInputRound = o.optInt("lastCustomInputRound")
+            currentRule = if (o.has("rule")) o.getString("rule") else null
+            ruleRoundsRemaining = o.optInt("ruleRoundsRemaining")
+
+            pendingChainSteps.clear()
+            o.optJSONArray("chainSteps")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.getJSONObject(i)
+                    pendingChainSteps.add(PendingChainStep(
+                        text = s.getString("text"),
+                        seconds = s.optInt("seconds"),
+                        penaltyShots = s.optInt("shots"),
+                        penaltyRemove = s.optInt("remove"),
+                        dueRound = s.optInt("due")
+                    ))
+                }
+            }
+        } catch (_: JSONException) {
+            // Gespeicherter Stand unlesbar - mit einem frischen Spiel beginnen
+            reset()
+        }
+    }
+
+    private fun personToJson(person: Person): JSONObject =
+        JSONObject().put("name", person.name).put("gender", person.gender.name)
+
+    private fun personFromJson(obj: JSONObject): Person =
+        Person(
+            name = obj.getString("name"),
+            gender = Gender.entries.firstOrNull { it.name == obj.optString("gender") } ?: Gender.MALE
+        )
+
+    /**
+     * Wählt den nächsten Spieler für Wahrheit oder Pflicht: Jeder kommt einmal (in zufälliger
+     * Reihenfolge) dran, bevor ein neuer Durchgang beginnt. Auch über die Grenze zweier Durchgänge
+     * hinweg kommt niemand zweimal direkt hintereinander dran. Mitten im Spiel hinzugefügte
+     * Spieler kommen noch im laufenden Durchgang an die Reihe.
+     */
     private fun getNextPlayer(): Person? {
         val allPlayers = PeopleRepository.getAll()
+        if (allPlayers.isEmpty()) return null
 
-        if (allPlayers.isEmpty()) {
-            return null
+        val candidates = allPlayers.filterNot { it in playersThisCycle }.ifEmpty {
+            playersThisCycle.clear()
+            allPlayers
         }
-        if (allPlayers.size == 1) {
-            return allPlayers[0]
-        }
+        val player = candidates.filterNot { it == lastPlayer }.ifEmpty { candidates }.random()
 
-        val available = allPlayers.filterNot { recentPlayers.contains(it) }
-
-        val player = if (available.isNotEmpty()) {
-            available.random()
-        } else {
-            recentPlayers.clear()
-            allPlayers.random()
-        }
-
-        recentPlayers.add(player)
-        val maxRecent = (allPlayers.size * GameConfig.MIN_RECENT_PLAYERS_RATIO)
-            .toInt()
-        
-        if (recentPlayers.size > maxRecent) {
-            recentPlayers.removeAt(0)
-        }
-
+        playersThisCycle.add(player)
+        lastPlayer = player
         return player
     }
 
@@ -592,104 +866,33 @@ object GameEngine {
         return TimedDareContent(person, processedText, td.seconds, td.altShots, td.altRemoveCount)
     }
 
-    private fun getWhoWouldQuestion(): StructuredWhoWould? {
-        val eligibleIndices = structuredWhoWould.indices
-            .filter { idx ->
-                !usedWhoWould.contains(idx) && isCategoryMatch(structuredWhoWould[idx].category)
-            }
+    /**
+     * Wählt einen passenden, noch nicht gezeigten Eintrag und markiert ihn als benutzt.
+     * Wurden alle passenden Einträge schon gezeigt, beginnt der Durchlauf für diese von vorn.
+     * Gibt null zurück, wenn es überhaupt keinen passenden Eintrag gibt.
+     *
+     * Darf erst aufgerufen werden, wenn der Inhalt auch wirklich angezeigt wird.
+     */
+    private fun <T> pickUnused(items: List<T>, used: MutableSet<Int>, matches: (T) -> Boolean): T? {
+        val eligible = items.indices.filter { matches(items[it]) }
+        if (eligible.isEmpty()) return null
 
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedWhoWould.add(idx)
-        return structuredWhoWould[idx]
+        val unused = eligible.filterNot { it in used }.ifEmpty {
+            used.removeAll(eligible.toSet())
+            eligible
+        }
+        val idx = unused.random()
+        used.add(idx)
+        return items[idx]
     }
 
-    private fun getNeverStatement(): StructuredNever? {
-        val eligibleIndices = structuredNevers.indices
-            .filter { idx ->
-                !usedNevers.contains(idx) && isCategoryMatch(structuredNevers[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedNevers.add(idx)
-        return structuredNevers[idx]
-    }
-
-    private fun getDrinkInstruction(): Pair<String, Int>? {
-        val eligibleIndices = structuredDrinking.indices
-            .filter { idx ->
-                !usedDrinks.contains(idx) && isCategoryMatch(structuredDrinking[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedDrinks.add(idx)
-        val d = structuredDrinking[idx]
-        return d.text to d.shots
-    }
-
-    private fun getTimedTask(): Tuple4<String, Int, Int, Int>? {
-        val eligibleIndices = structuredTimed.indices
-            .filter { idx ->
-                !usedTimedTasks.contains(idx) && isCategoryMatch(structuredTimed[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedTimedTasks.add(idx)
-        val t = structuredTimed[idx]
-        val processedText = replacePlaceholders(t.text)
-        return Tuple4(processedText, t.seconds, t.penaltyShots, t.penaltyRemove)
-    }
-
-    // Helper data class für 4-Tupel
-    private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-
-    private fun getRule(): Pair<String, Int>? {
-        val eligibleIndices = structuredRules.indices
-            .filter { idx ->
-                !usedRules.contains(idx) && isCategoryMatch(structuredRules[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedRules.add(idx)
-        val r = structuredRules[idx]
-        val processedText = replacePlaceholders(r.text, null)
-        return processedText to r.rounds
-    }
-
-    private fun getSecretVotingQuestion(): StructuredSecretVote? {
-        val eligibleIndices = structuredSecretVoting.indices
-            .filter { idx ->
-                !usedSecretVoting.contains(idx) && isCategoryMatch(structuredSecretVoting[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedSecretVoting.add(idx)
-        return structuredSecretVoting[idx]
-    }
-
-    private fun getSecretPollQuestion(): String? {
-        val eligibleIndices = structuredSecretPolls.indices
-            .filter { idx ->
-                !usedSecretPolls.contains(idx) && isCategoryMatch(structuredSecretPolls[idx].category)
-            }
-
-        if (eligibleIndices.isEmpty()) return null
-
-        val idx = eligibleIndices.random()
-        usedSecretPolls.add(idx)
-        return structuredSecretPolls[idx].question
-    }
+    /** Zeigt vor dem ersten Inhalt eines Modus einmalig dessen Erklärung an. */
+    private fun withExplanation(
+        mode: String,
+        content: GameContent,
+        explanation: (getNextContent: () -> GameContent) -> GameContent
+    ): GameContent =
+        if (shownExplanations.add(mode)) explanation { content } else content
 
     fun createSecretPollFlow(question: String, totalPlayers: Int): GameContent {
         return createSecretPollQuestion(question, 0, totalPlayers, 0, 0)
@@ -774,14 +977,14 @@ object GameEngine {
                                 results[votedFor] = (results[votedFor] ?: 0) + 1
                             }
 
+                            // Bei Gleichstand bekommen alle mit den meisten Stimmen die Strafe
                             val maxVotes = results.values.maxOrNull() ?: 0
                             val winners = results.filter { it.value == maxVotes }.keys.toList()
-                            val winner = winners.random()
 
                             SecretVotingResult(
                                 question = question,
                                 results = results,
-                                winner = winner,
+                                winners = winners,
                                 penalty = penalty
                             )
                         }
@@ -837,40 +1040,10 @@ object GameEngine {
     }
 
 
-    private fun getTask(): Triple<String, Int, Int>? {
-        val allTasks = mutableListOf<StructuredTask>()
-
-        try {
-            val players = PeopleRepository.getAll()
-
-            structuredGroupTasks.forEach { template ->
-                // Kategorie-Filter anwenden
-                if (!isCategoryMatch(template.category)) return@forEach
-
-                var result = template.text
-                var count = 0
-                while (result.contains("%s") && count < 10) {
-                    val player = if (players.isNotEmpty()) players.random().name else "JEMAND"
-                    result = result.replaceFirst("%s", player)
-                    count++
-                }
-                allTasks.add(StructuredTask(result, template.penaltyShots, template.penaltyRemove, template.category))
-            }
-        } catch (_: Exception) { }
-
-        if (allTasks.isEmpty()) return null
-
-        val idx = pickUnusedIndex(allTasks.size, usedTasks)
-        if (idx < 0) return null
-
-        val task = allTasks[idx]
-        return Triple(task.text, task.penaltyShots, task.penaltyRemove)
-    }
+    /** Ein Spielmodus, der in dieser Runde gezogen werden kann. */
+    private class Candidate(val weight: Double, val create: () -> GameContent?)
 
     fun nextContent(): GameContent? {
-        currentRound++
-        val roundCounter = currentRound
-
         // Prüfe ob mindestens 2 Spieler vorhanden sind
         val players = PeopleRepository.getAll()
         if (players.size < 2) {
@@ -878,233 +1051,261 @@ object GameEngine {
             return null
         }
 
-        // Prüfe ob eine aktive Regel beendet werden soll
-        if (currentRule != null && ruleRoundsRemaining > 0) {
-            ruleRoundsRemaining--
+        currentRound++
 
-            if (ruleRoundsRemaining == 0) {
-                val endedRule = currentRule!!
+        // Läuft die aktive Regel in dieser Runde aus?
+        val activeRule = currentRule
+        if (activeRule != null) {
+            ruleRoundsRemaining--
+            if (ruleRoundsRemaining <= 0) {
                 currentRule = null
-                return RuleEndedContent(endedRule)
+                return RuleEndedContent(activeRule).also { currentContent = it }
             }
         }
 
-        val pool = mutableListOf<Pair<GameContent, Double>>()
+        // Steht der nächste Schritt einer laufenden Aufgabenkette an, kommt er vor allem anderen
+        val chainStep = pendingChainSteps.firstOrNull()
+        if (chainStep != null && currentRound >= chainStep.dueRound) {
+            pendingChainSteps.removeAt(0)
+            return chainStepContent(chainStep).also { currentContent = it }
+        }
+
+        // Erst den Modus auslosen, dann Inhalt (und ggf. Spieler) nur für diesen Modus ziehen.
+        // Liefert ein Modus keinen Inhalt, wird unter den übrigen neu gelost.
+        val candidates = buildCandidates(players).toMutableList()
+        while (candidates.isNotEmpty()) {
+            val candidate = weightedRandomSelect(candidates.map { it to it.weight })
+            val content = candidate.create()
+            if (content != null) {
+                currentContent = content
+                return content
+            }
+            candidates.remove(candidate)
+        }
+
+        onCategoryExhausted?.invoke("Keine Spielinhalte verfügbar! Bitte aktiviere mindestens einen Spielmodus und eine Kategorie in den Einstellungen.")
+        return null
+    }
+
+    /**
+     * Sammelt alle Modi, die in dieser Runde möglich sind. Die create-Funktionen ziehen den Inhalt
+     * erst, wenn der Modus tatsächlich ausgewählt wurde - so wird nichts "verbraucht", was nie
+     * angezeigt wird.
+     */
+    private fun buildCandidates(players: List<Person>): List<Candidate> {
         val settings = SettingsRepository.settings
+        val round = currentRound
+        fun unlocked(fromRound: Int) = !settings.enableProgressiveMode || round >= fromRound
 
+        val candidates = mutableListOf<Candidate>()
 
-        // Anonyme Fragen Input - kommt nach ROUND_ANONYMOUS_QUESTIONS_INPUT Runden seit letztem Mal
-        val roundsSinceLastAnonymousInput = roundCounter - lastAnonymousQuestionsInputRound
+        // Anonyme Fragen eingeben - frühestens ROUND_ANONYMOUS_QUESTIONS_INPUT Runden nach der letzten Eingabe
         if (settings.enableAnonymousQuestions &&
-            roundCounter >= GameConfig.ROUND_ANONYMOUS_QUESTIONS_INPUT &&
-            roundsSinceLastAnonymousInput >= GameConfig.ROUND_ANONYMOUS_QUESTIONS_INPUT &&
-            players.size >= 2) {
-            pool.add(AnonymousQuestionExplanation(
-                getNextContent = { createAnonymousQuestionFlow(players) }
-            ) to GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT)
+            round - lastAnonymousQuestionsInputRound >= GameConfig.ROUND_ANONYMOUS_QUESTIONS_INPUT) {
+            candidates += Candidate(GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT) {
+                lastAnonymousQuestionsInputRound = round
+                AnonymousQuestionExplanation(getNextContent = { createAnonymousQuestionFlow(players) })
+            }
         }
 
-        // Custom Task Input - kommt nach ROUND_CUSTOM_TASKS_INPUT Runden seit letztem Mal
-        val roundsSinceLastCustomInput = roundCounter - lastCustomTasksInputRound
+        // Eigene Aufgaben eingeben - frühestens ROUND_CUSTOM_TASKS_INPUT Runden nach der letzten Eingabe
         if (settings.enableCustomTasks &&
-            roundCounter >= GameConfig.ROUND_CUSTOM_TASKS_INPUT &&
-            roundsSinceLastCustomInput >= GameConfig.ROUND_CUSTOM_TASKS_INPUT &&
-            players.isNotEmpty()) {
-            pool.add(CustomTaskExplanation(
-                onStart = { createCustomTaskPrompt(players, 0) }
-            ) to GameConfig.WEIGHT_CUSTOM_TASKS_INPUT)
+            round - lastCustomTasksInputRound >= GameConfig.ROUND_CUSTOM_TASKS_INPUT) {
+            candidates += Candidate(GameConfig.WEIGHT_CUSTOM_TASKS_INPUT) {
+                lastCustomTasksInputRound = round
+                CustomTaskExplanation(onStart = { createCustomTaskPrompt(players, 0) })
+            }
         }
 
-        // Wahrheit oder Pflicht - immer verfügbar
+        // Wahrheit oder Pflicht - immer verfügbar; der Spieler wird erst bei Auswahl bestimmt
         if (settings.enableTruthOrDare) {
-            val player = getNextPlayer()
-            pool.add(TruthOrDareChoice(
-                person = player,
-                onTruthSelected = { pickTruthForPerson(player) },
-                onDareSelected = {
-                    // Zufällig zwischen normaler Pflicht und Pflicht auf Zeit wählen
-                    if (structuredTimedDares.isNotEmpty() && Math.random() < GameConfig.DARE_TIMED_PROBABILITY) {
-                        pickTimedDareForPerson(player)
-                    } else {
-                        pickDareForPerson(player)
-                    }
-                },
-                canSelectTruth = { canSelectTruth(player) },
-                canSelectDare = { canSelectDare(player) }
-            ) to GameConfig.WEIGHT_TRUTH_OR_DARE)
+            candidates += Candidate(GameConfig.WEIGHT_TRUTH_OR_DARE) {
+                val player = getNextPlayer()
+                TruthOrDareChoice(
+                    person = player,
+                    onTruthSelected = { pickTruthForPerson(player) },
+                    onDareSelected = {
+                        // Zufällig zwischen normaler Pflicht und Pflicht auf Zeit wählen
+                        if (structuredTimedDares.isNotEmpty() && Math.random() < GameConfig.DARE_TIMED_PROBABILITY) {
+                            pickTimedDareForPerson(player)
+                        } else {
+                            pickDareForPerson(player)
+                        }
+                    },
+                    canSelectTruth = { canSelectTruth(player) },
+                    canSelectDare = { canSelectDare(player) }
+                )
+            }
         }
 
         // Wer würde eher
-        if (settings.enableWhoWouldRather && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_WHO_WOULD_RATHER)) {
-            val whoWould = getWhoWouldQuestion()
-            if (whoWould != null) {
-                if (!shownExplanations.contains("WhoWouldRather")) {
-                    pool.add(WhoWouldRatherExplanation(
-                        getNextContent = { WouldYouRatherContent(whoWould.text, whoWould.loserShots) }
-                    ) to GameConfig.WEIGHT_WHO_WOULD_RATHER)
-                } else {
-                    pool.add(WouldYouRatherContent(whoWould.text, whoWould.loserShots) to GameConfig.WEIGHT_WHO_WOULD_RATHER)
+        if (settings.enableWhoWouldRather && unlocked(GameConfig.ROUND_WHO_WOULD_RATHER)) {
+            candidates += Candidate(GameConfig.WEIGHT_WHO_WOULD_RATHER) {
+                pickUnused(structuredWhoWould, usedWhoWould) { isCategoryMatch(it.category) }?.let { item ->
+                    withExplanation("WhoWouldRather", WouldYouRatherContent(item.text, item.loserShots), ::WhoWouldRatherExplanation)
+                }
+            }
+        }
+
+        // Würdest du lieber A oder B
+        if (settings.enableEitherOr && unlocked(GameConfig.ROUND_EITHER_OR)) {
+            candidates += Candidate(GameConfig.WEIGHT_EITHER_OR) {
+                pickUnused(structuredEitherOr, usedEitherOr) { isCategoryMatch(it.category) }?.let { item ->
+                    val content = EitherOrContent(
+                        optionA = replacePlaceholders(item.optionA),
+                        optionB = replacePlaceholders(item.optionB),
+                        loser = item.loser,
+                        shots = item.shots,
+                        remove = item.remove
+                    )
+                    withExplanation("EitherOr", content, ::EitherOrExplanation)
+                }
+            }
+        }
+
+        // Bombe - sehr selten, mit Abklingzeit
+        if (settings.enableBomb && unlocked(GameConfig.ROUND_BOMB) &&
+            round - lastBombRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
+            candidates += Candidate(GameConfig.WEIGHT_BOMB) {
+                pickUnused(structuredBombs, usedBombs) { isCategoryMatch(it.category) }?.let { item ->
+                    lastBombRound = round
+                    val minSeconds = item.minSeconds.coerceAtLeast(1)
+                    val content = BombContent(
+                        task = replacePlaceholders(item.task),
+                        minSeconds = minSeconds,
+                        maxSeconds = item.maxSeconds.coerceAtLeast(minSeconds),
+                        shots = item.shots,
+                        remove = item.remove
+                    )
+                    withExplanation("Bomb", content, ::BombExplanation)
+                }
+            }
+        }
+
+        // Schätzfrage - sehr selten, mit Abklingzeit
+        if (settings.enableEstimates && unlocked(GameConfig.ROUND_ESTIMATE) &&
+            round - lastEstimateRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
+            candidates += Candidate(GameConfig.WEIGHT_ESTIMATE) {
+                pickUnused(structuredEstimates, usedEstimates) { isCategoryMatch(it.category) }?.let { item ->
+                    lastEstimateRound = round
+                    val answer = if (item.unit.isEmpty()) item.answer else "${item.answer} ${item.unit}"
+                    val question = replacePlaceholders(item.question)
+                    val content = EstimateQuestionContent(
+                        question = question,
+                        shots = item.shots,
+                        remove = item.remove,
+                        onReveal = { EstimateAnswerContent(question, answer, item.shots, item.remove) }
+                    )
+                    withExplanation("Estimate", content, ::EstimateExplanation)
                 }
             }
         }
 
         // Ich hab noch nie
-        if (settings.enableNeverHaveIEver && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_NEVER_HAVE_I_EVER)) {
-            val never = getNeverStatement()
-            if (never != null) {
-                if (!shownExplanations.contains("NeverHaveIEver")) {
-                    pool.add(NeverHaveIEverExplanation(
-                        getNextContent = { NeverHaveIEverContent(never.text, never.shots) }
-                    ) to GameConfig.WEIGHT_NEVER_HAVE_I_EVER)
-                } else {
-                    pool.add(NeverHaveIEverContent(never.text, never.shots) to GameConfig.WEIGHT_NEVER_HAVE_I_EVER)
+        if (settings.enableNeverHaveIEver && unlocked(GameConfig.ROUND_NEVER_HAVE_I_EVER)) {
+            candidates += Candidate(GameConfig.WEIGHT_NEVER_HAVE_I_EVER) {
+                pickUnused(structuredNevers, usedNevers) { isCategoryMatch(it.category) }?.let { item ->
+                    withExplanation("NeverHaveIEver", NeverHaveIEverContent(item.text, item.shots), ::NeverHaveIEverExplanation)
                 }
             }
         }
 
         // Trinkspiel
-        if (settings.enableDrinkingGame && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_DRINKING_GAME)) {
-            val drink = getDrinkInstruction()
-            if (drink != null) {
-                if (!shownExplanations.contains("DrinkingGame")) {
-                    pool.add(DrinkingGameExplanation(
-                        getNextContent = { DrinkingGameContent(drink.first, drink.second) }
-                    ) to GameConfig.WEIGHT_DRINKING_GAME)
-                } else {
-                    pool.add(DrinkingGameContent(drink.first, drink.second) to GameConfig.WEIGHT_DRINKING_GAME)
+        if (settings.enableDrinkingGame && unlocked(GameConfig.ROUND_DRINKING_GAME)) {
+            candidates += Candidate(GameConfig.WEIGHT_DRINKING_GAME) {
+                pickUnused(structuredDrinking, usedDrinks) { isCategoryMatch(it.category) }?.let { item ->
+                    withExplanation("DrinkingGame", DrinkingGameContent(item.text, item.shots), ::DrinkingGameExplanation)
                 }
             }
         }
 
         // Aufgaben
-        if (settings.enableTasks && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_TASKS)) {
-            val task = getTask()
-            if (task != null) {
-                if (!shownExplanations.contains("Task")) {
-                    pool.add(TaskExplanation(
-                        getNextContent = { TaskContent(task.first, task.second, task.third) }
-                    ) to GameConfig.WEIGHT_TASKS)
-                } else {
-                    pool.add(TaskContent(task.first, task.second, task.third) to GameConfig.WEIGHT_TASKS)
+        if (settings.enableTasks && unlocked(GameConfig.ROUND_TASKS)) {
+            candidates += Candidate(GameConfig.WEIGHT_TASKS) {
+                pickUnused(structuredGroupTasks, usedTasks) { isCategoryMatch(it.category) }?.let { item ->
+                    val content = TaskContent(replacePlaceholders(item.text), item.penaltyShots, item.penaltyRemove)
+                    withExplanation("Task", content, ::TaskExplanation)
                 }
             }
         }
 
         // Aufgaben auf Zeit
-        if (settings.enableTimedTasks && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_TIMED_TASKS)) {
-            val timed = getTimedTask()
-            if (timed != null) {
-                if (!shownExplanations.contains("TimedTask")) {
-                    pool.add(TimedTaskExplanation(
-                        getNextContent = { TimedTaskContent(timed.first, timed.second, timed.third, timed.fourth) }
-                    ) to GameConfig.WEIGHT_TIMED_TASKS)
-                } else {
-                    pool.add(TimedTaskContent(timed.first, timed.second, timed.third, timed.fourth) to GameConfig.WEIGHT_TIMED_TASKS)
+        if (settings.enableTimedTasks && unlocked(GameConfig.ROUND_TIMED_TASKS)) {
+            candidates += Candidate(GameConfig.WEIGHT_TIMED_TASKS) {
+                pickUnused(structuredTimed, usedTimedTasks) { isCategoryMatch(it.category) }?.let { item ->
+                    val content = TimedTaskContent(replacePlaceholders(item.text), item.seconds, item.penaltyShots, item.penaltyRemove)
+                    withExplanation("TimedTask", content, ::TimedTaskExplanation)
                 }
             }
         }
 
-        // Regeln
-        if (settings.enableRules && structuredRules.isNotEmpty() && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_RULES)) {
-            val rule = getRule()
-            if (rule != null) {
-                if (!shownExplanations.contains("Rule")) {
-                    pool.add(RuleExplanation(
-                        getNextContent = { RuleContent(rule.first, rule.second) }
-                    ) to GameConfig.WEIGHT_RULES)
-                } else {
-                    pool.add(RuleContent(rule.first, rule.second) to GameConfig.WEIGHT_RULES)
+        // Aufgabenketten - nur wenn gerade keine andere Kette läuft
+        if (settings.enableTasks && pendingChainSteps.isEmpty() && unlocked(GameConfig.ROUND_TASK_CHAINS)) {
+            candidates += Candidate(GameConfig.WEIGHT_TASK_CHAINS) {
+                pickUnused(structuredChains, usedChains) { isCategoryMatch(it.category) }?.let { chain ->
+                    val first = startChain(chain, round)
+                    withExplanation("Task", chainStepContent(first), ::TaskExplanation)
+                }
+            }
+        }
+
+        // Regeln - nur wenn gerade keine andere Regel aktiv ist
+        if (settings.enableRules && currentRule == null && unlocked(GameConfig.ROUND_RULES)) {
+            candidates += Candidate(GameConfig.WEIGHT_RULES) {
+                pickUnused(structuredRules, usedRules) { isCategoryMatch(it.category) }?.let { item ->
+                    val text = replacePlaceholders(item.text)
+                    val rounds = if (item.rounds > 0) item.rounds else GameConfig.DEFAULT_RULE_ROUNDS
+                    // Regel sofort aktivieren - auch wenn vorher noch die Erklärung angezeigt wird
+                    currentRule = text
+                    ruleRoundsRemaining = rounds
+                    withExplanation("Rule", RuleContent(text, rounds), ::RuleExplanation)
                 }
             }
         }
 
         // Geheime Abstimmung - nur wenn mindestens 3 Spieler
-        if (settings.enableSecretVoting && structuredSecretVoting.isNotEmpty() && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_SECRET_VOTING) && players.size >= 3) {
-            val vote = getSecretVotingQuestion()
-            if (vote != null) {
-                val penalty = SecretVotingPenalty(vote.penaltyShots, vote.penaltyRemove)
-                if (!shownExplanations.contains("SecretVoting")) {
-                    pool.add(SecretVotingExplanation(
-                        getNextContent = { createSecretVotingFlow(vote.question, players, penalty) }
-                    ) to GameConfig.WEIGHT_SECRET_VOTING)
-                } else {
-                    pool.add(createSecretVotingFlow(vote.question, players, penalty) to GameConfig.WEIGHT_SECRET_VOTING)
+        if (settings.enableSecretVoting && players.size >= 3 && unlocked(GameConfig.ROUND_SECRET_VOTING)) {
+            candidates += Candidate(GameConfig.WEIGHT_SECRET_VOTING) {
+                pickUnused(structuredSecretVoting, usedSecretVoting) { isCategoryMatch(it.category) }?.let { vote ->
+                    val penalty = SecretVotingPenalty(vote.penaltyShots, vote.penaltyRemove)
+                    withExplanation("SecretVoting", createSecretVotingFlow(vote.question, players, penalty), ::SecretVotingExplanation)
                 }
             }
         }
 
         // Geheime Umfrage (Ja/Nein) - jeder stimmt geheim ab
-        if (settings.enableSecretPolls && structuredSecretPolls.isNotEmpty() && (!settings.enableProgressiveMode || roundCounter >= GameConfig.ROUND_SECRET_POLLS) && players.size >= 2) {
-            val pollQuestion = getSecretPollQuestion()
-            if (pollQuestion != null) {
-                if (!shownExplanations.contains("SecretPoll")) {
-                    pool.add(SecretPollExplanation(
-                        getNextContent = { createSecretPollFlow(pollQuestion, players.size) }
-                    ) to GameConfig.WEIGHT_SECRET_POLLS)
-                } else {
-                    pool.add(createSecretPollFlow(pollQuestion, players.size) to GameConfig.WEIGHT_SECRET_POLLS)
+        if (settings.enableSecretPolls && unlocked(GameConfig.ROUND_SECRET_POLLS)) {
+            candidates += Candidate(GameConfig.WEIGHT_SECRET_POLLS) {
+                pickUnused(structuredSecretPolls, usedSecretPolls) { isCategoryMatch(it.category) }?.let { poll ->
+                    withExplanation("SecretPoll", createSecretPollFlow(poll.question, players.size), ::SecretPollExplanation)
                 }
             }
         }
 
-        if (pool.isEmpty()) {
-            onCategoryExhausted?.invoke("Keine Spielinhalte verfügbar! Bitte aktiviere mindestens einen Spielmodus und eine Kategorie in den Einstellungen.")
-            // Return null - UI should handle this gracefully
-            return null
-        }
-
-        val content = weightedRandomSelect(pool)
-
-        val contentType = content::class.simpleName ?: "Unknown"
-        contentDetails(content)
-
-        // Markiere Explanation als "shown" und tracke Input-Runden
-        when (content) {
-            is WhoWouldRatherExplanation -> {
-                shownExplanations.add("WhoWouldRather")
-            }
-            is NeverHaveIEverExplanation -> {
-                shownExplanations.add("NeverHaveIEver")
-            }
-            is DrinkingGameExplanation -> {
-                shownExplanations.add("DrinkingGame")
-            }
-            is TaskExplanation -> {
-                shownExplanations.add("Task")
-            }
-            is TimedTaskExplanation -> {
-                shownExplanations.add("TimedTask")
-            }
-            is RuleExplanation -> {
-                shownExplanations.add("Rule")
-            }
-            is SecretVotingExplanation -> {
-                shownExplanations.add("SecretVoting")
-            }
-            is SecretPollExplanation -> {
-                shownExplanations.add("SecretPoll")
-            }
-            is AnonymousQuestionExplanation -> {
-                lastAnonymousQuestionsInputRound = currentRound
-            }
-            is CustomTaskExplanation -> {
-                lastCustomTasksInputRound = currentRound
-            }
-            else -> {}
-        }
-
-        return content
+        return candidates
     }
 
-    private fun contentDetails(content: GameContent) {
-        when (content) {
-            is RuleContent -> {
-                currentRule = content.rule
-                ruleRoundsRemaining = content.rounds
-            }
-            else -> {}
+    /**
+     * Startet eine Aufgabenkette: löst alle Texte auf, merkt sich die Folgeschritte samt der Runde,
+     * in der sie fällig werden, und gibt den ersten Schritt zurück.
+     */
+    private fun startChain(chain: StructuredChain, round: Int): PendingChainStep {
+        var due = round
+        val steps = chain.steps.mapIndexed { index, step ->
+            if (index > 0) due += 1 + step.delay
+            PendingChainStep(replacePlaceholders(step.text), step.seconds, step.penaltyShots, step.penaltyRemove, due)
         }
+        pendingChainSteps.clear()
+        pendingChainSteps.addAll(steps.drop(1))
+        return steps.first()
     }
+
+    private fun chainStepContent(step: PendingChainStep): GameContent =
+        if (step.seconds > 0) {
+            TimedTaskContent(step.text, step.seconds, step.penaltyShots, step.penaltyRemove)
+        } else {
+            TaskContent(step.text, step.penaltyShots, step.penaltyRemove)
+        }
 
     private fun createCustomTaskPrompt(players: List<Person>, index: Int): GameContent {
         val currentPlayer = players[index]

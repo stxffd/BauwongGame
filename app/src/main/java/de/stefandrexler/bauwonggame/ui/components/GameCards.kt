@@ -1806,13 +1806,16 @@ fun SecretVotingCard(
 fun SecretVotingResultCard(
     question: String,
     results: Map<String, Int>,
-    winner: String,
+    winners: List<String>,
     penaltyShots: Int,
     penaltyClothing: Int,
     onNextClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val sortedResults = results.entries.sortedByDescending { it.value }
+    val isTie = winners.size > 1
+    val winnerVotes = winners.firstOrNull()?.let { results[it] } ?: 0
+    fun votesText(votes: Int) = "$votes ${if (votes == 1) "Stimme" else "Stimmen"}"
 
     Column(
         modifier = modifier
@@ -1852,15 +1855,25 @@ fun SecretVotingResultCard(
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (isTie) {
+                    Text(
+                        text = "GLEICHSTAND!",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextWhite.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
                 Text(
-                    text = winner,
-                    fontSize = 36.sp,
+                    text = winners.joinToString(" & "),
+                    fontSize = if (isTie) 28.sp else 36.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = TextWhite,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "${results[winner] ?: 0} Stimmen",
+                    text = if (isTie) "je ${votesText(winnerVotes)}" else votesText(winnerVotes),
                     fontSize = 18.sp,
                     color = TextWhite.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center
@@ -1880,10 +1893,13 @@ fun SecretVotingResultCard(
                 .padding(16.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 sortedResults.forEach { (name, votes) ->
+                    val isWinner = name in winners
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1892,11 +1908,11 @@ fun SecretVotingResultCard(
                         Text(
                             text = name,
                             fontSize = 16.sp,
-                            color = if (name == winner) Color(0xFFFF6B6B) else TextWhite,
-                            fontWeight = if (name == winner) FontWeight.Bold else FontWeight.Normal
+                            color = if (isWinner) Color(0xFFFF6B6B) else TextWhite,
+                            fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Normal
                         )
                         Text(
-                            text = "$votes Stimmen",
+                            text = votesText(votes),
                             fontSize = 16.sp,
                             color = TextMuted
                         )
@@ -1919,7 +1935,7 @@ fun SecretVotingResultCard(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "STRAFE FÜR $winner",
+                        text = if (isTie) "STRAFE FÜR ALLE ${winners.size}" else "STRAFE FÜR ${winners.joinToString()}",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFD3C5C5),

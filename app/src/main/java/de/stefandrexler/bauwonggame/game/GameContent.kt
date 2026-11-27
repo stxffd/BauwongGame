@@ -41,6 +41,42 @@ data class CustomTaskInputPrompt(
 ) : GameContent
 data class CustomTasksDone(val taskCount: Int) : GameContent
 
+// Würdest du lieber A oder B? - alle zeigen gleichzeitig, Mehrheit bzw. Minderheit bekommt die Strafe
+enum class EitherOrLoser { MINORITY, MAJORITY }
+data class EitherOrExplanation(val getNextContent: () -> GameContent) : GameContent
+data class EitherOrContent(
+    val optionA: String,
+    val optionB: String,
+    val loser: EitherOrLoser = EitherOrLoser.MINORITY,
+    val shots: Int = 0,
+    val remove: Int = 0
+) : GameContent
+
+// Schätzfrage - erst die Frage, nach dem Aufdecken die Antwort. Strafe für den, der am weitesten daneben liegt
+data class EstimateExplanation(val getNextContent: () -> GameContent) : GameContent
+data class EstimateQuestionContent(
+    val question: String,
+    val shots: Int = 0,
+    val remove: Int = 0,
+    val onReveal: () -> GameContent
+) : GameContent
+data class EstimateAnswerContent(
+    val question: String,
+    val answer: String,
+    val shots: Int = 0,
+    val remove: Int = 0
+) : GameContent
+
+// Bombe - verdeckter Zufalls-Timer, wer das Handy beim Explodieren hält, bekommt die Strafe
+data class BombExplanation(val getNextContent: () -> GameContent) : GameContent
+data class BombContent(
+    val task: String,
+    val minSeconds: Int,
+    val maxSeconds: Int,
+    val shots: Int = 0,
+    val remove: Int = 0
+) : GameContent
+
 data class RuleContent(val rule: String, val rounds: Int = 0) : GameContent
 data class RuleEndedContent(val rule: String) : GameContent
 
@@ -63,7 +99,7 @@ data class SecretVotingQuestion(
 data class SecretVotingResult(
     val question: String,
     val results: Map<String, Int>, // playerName -> voteCount
-    val winner: String,
+    val winners: List<String>, // alle mit den meisten Stimmen (mehrere bei Gleichstand)
     val penalty: SecretVotingPenalty
 ) : GameContent
 

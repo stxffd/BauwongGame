@@ -22,7 +22,8 @@ import kotlinx.coroutines.delay
 fun GameScreen(navController: NavController) {
     val context = LocalContext.current
 
-    var currentContent by remember { mutableStateOf<GameContent?>(null) }
+    // Beim Zurückkehren ins Spiel (oder nach dem Drehen) die zuletzt angezeigte Karte fortsetzen
+    var currentContent by remember { mutableStateOf(GameEngine.currentContent) }
     var isVisible by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
@@ -33,7 +34,14 @@ fun GameScreen(navController: NavController) {
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
 
-        currentContent = GameEngine.nextContent()
+        if (currentContent == null) {
+            val firstContent = GameEngine.nextContent()
+            if (firstContent == null) {
+                navController.popBackStack()
+            } else {
+                currentContent = firstContent
+            }
+        }
     }
 
     DisposableEffect(Unit) {
@@ -49,20 +57,18 @@ fun GameScreen(navController: NavController) {
 
     fun loadNext() {
         val newContent = GameEngine.nextContent()
-
         if (newContent == null) {
-            // Content was null (pool empty), Toast was already shown
-            // Try to get next content (maybe user changed settings)
-            val retryContent = GameEngine.nextContent()
-            if (retryContent == null) {
-                // Go back to main screen
-                navController.popBackStack()
-                return
-            }
-            currentContent = retryContent
-        } else {
-            currentContent = newContent
+            // Keine Inhalte verfügbar (Toast wurde bereits angezeigt) - zurück zum Hauptmenü
+            navController.popBackStack()
+            return
         }
+        currentContent = newContent
+    }
+
+    // Folgekarten innerhalb eines Ablaufs (z. B. nächste Stimme bei geheimer Abstimmung)
+    fun showContent(content: GameContent) {
+        GameEngine.currentContent = content
+        currentContent = content
     }
 
     fun nextWithAnimation() {
@@ -103,7 +109,7 @@ fun GameScreen(navController: NavController) {
                         nextWithAnimation()
                     },
                     onContentChange = { newContent ->
-                        currentContent = newContent
+                        showContent(newContent)
                     }
                 )
             }
@@ -257,6 +263,77 @@ private fun RenderContent(
             )
         }
 
+        is EitherOrExplanation -> {
+            ExplanationCard(
+                title = "Würdest du lieber?",
+                explanation = "Es werden zwei Möglichkeiten angezeigt. Auf 3 zeigen alle gleichzeitig, was sie lieber wählen: Daumen hoch für A, Daumen runter für B. Je nach Karte trinkt die Mehrheit oder die Minderheit!",
+                onNextClick = { onContentChange(content.getNextContent()) },
+                colorStart = EitherOrStart,
+                colorEnd = EitherOrEnd
+            )
+        }
+
+        is EitherOrContent -> {
+            EitherOrCard(
+                optionA = content.optionA,
+                optionB = content.optionB,
+                loser = content.loser,
+                shots = content.shots,
+                remove = content.remove,
+                onNextClick = onNext
+            )
+        }
+
+        is EstimateExplanation -> {
+            ExplanationCard(
+                title = "Schätzfrage",
+                explanation = "Es wird eine Schätzfrage gestellt. Jeder schätzt, ohne sich abzusprechen. Danach wird die Antwort aufgedeckt - wer am weitesten daneben liegt, bekommt die Strafe!",
+                onNextClick = { onContentChange(content.getNextContent()) },
+                colorStart = EstimateStart,
+                colorEnd = EstimateEnd
+            )
+        }
+
+        is EstimateQuestionContent -> {
+            EstimateQuestionCard(
+                question = content.question,
+                shots = content.shots,
+                remove = content.remove,
+                onRevealClick = { onContentChange(content.onReveal()) }
+            )
+        }
+
+        is EstimateAnswerContent -> {
+            EstimateAnswerCard(
+                question = content.question,
+                answer = content.answer,
+                shots = content.shots,
+                remove = content.remove,
+                onNextClick = onNext
+            )
+        }
+
+        is BombExplanation -> {
+            ExplanationCard(
+                title = "Bombe",
+                explanation = "Eine Bombe mit verdecktem Timer! Wer das Handy hat, sagt etwas zur Aufgabe und gibt es sofort weiter. Niemand weiß, wann die Bombe hochgeht - wer das Handy dann hält, bekommt die Strafe!",
+                onNextClick = { onContentChange(content.getNextContent()) },
+                colorStart = BombStart,
+                colorEnd = BombEnd
+            )
+        }
+
+        is BombContent -> {
+            BombCard(
+                task = content.task,
+                minSeconds = content.minSeconds,
+                maxSeconds = content.maxSeconds,
+                shots = content.shots,
+                remove = content.remove,
+                onNextClick = onNext
+            )
+        }
+
         is RuleExplanation -> {
             ExplanationCard(
                 title = "Neue Regel",
@@ -360,7 +437,7 @@ private fun RenderContent(
             SecretVotingResultCard(
                 question = content.question,
                 results = content.results,
-                winner = content.winner,
+                winners = content.winners,
                 penaltyShots = content.penalty.shots,
                 penaltyClothing = content.penalty.clothing,
                 onNextClick = onNext
@@ -493,6 +570,13 @@ private fun getColorsForContent(content: GameContent?): Pair<Color, Color> {
         is TaskContent -> Pair(TaskStart, TaskEnd)
         is TimedTaskExplanation -> explanationColors
         is TimedTaskContent -> Pair(TaskStart, TaskEnd)
+        is EitherOrExplanation -> explanationColors
+        is EitherOrContent -> Pair(EitherOrStart, EitherOrEnd)
+        is EstimateExplanation -> explanationColors
+        is EstimateQuestionContent -> Pair(EstimateStart, EstimateEnd)
+        is EstimateAnswerContent -> Pair(EstimateStart, EstimateEnd)
+        is BombExplanation -> explanationColors
+        is BombContent -> Pair(BombStart, BombEnd)
         is RuleExplanation -> explanationColors
         is RuleContent -> Pair(RuleStart, RuleEnd)
         is RuleEndedContent -> Pair(RuleStart, RuleEnd)

@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.stefandrexler.bauwonggame.model.Gender
 import de.stefandrexler.bauwonggame.model.Person
+import de.stefandrexler.bauwonggame.ui.components.ConfirmDeleteDialog
+import de.stefandrexler.bauwonggame.ui.components.DeleteButton
 import de.stefandrexler.bauwonggame.ui.theme.*
 
 @Composable
@@ -35,10 +37,12 @@ fun PeopleScreen(
     onAddPerson: (String, Gender) -> Unit,
     onEditPerson: (Person, String, Gender) -> Unit,
     onDeletePerson: (Person) -> Unit,
-    onMovePerson: (Int, Int) -> Unit
+    onMovePerson: (Int, Int) -> Unit,
+    onDeleteAll: () -> Unit
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var editPerson by remember { mutableStateOf<Person?>(null) }
+    var showDeleteAllDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -97,6 +101,12 @@ fun PeopleScreen(
                         )
                     }
                 }
+
+                DeleteButton(
+                    text = "ALLE SPIELER LÖSCHEN",
+                    onClick = { showDeleteAllDialog = true },
+                    modifier = Modifier.padding(top = 16.dp)
+                )
             }
 
             Button(
@@ -133,6 +143,18 @@ fun PeopleScreen(
                 onAddPerson(name, gender)
                 showAddDialog = false
             }
+        )
+    }
+
+    if (showDeleteAllDialog) {
+        ConfirmDeleteDialog(
+            title = "Alle Spieler löschen?",
+            message = "Alle ${people.size} Spieler werden aus der Liste entfernt.",
+            onConfirm = {
+                onDeleteAll()
+                showDeleteAllDialog = false
+            },
+            onDismiss = { showDeleteAllDialog = false }
         )
     }
 
@@ -332,7 +354,8 @@ fun PeopleScreenPreview() {
             onAddPerson = { _, _ -> },
             onEditPerson = { _, _, _ -> },
             onDeletePerson = { },
-            onMovePerson = { _, _ -> }
+            onMovePerson = { _, _ -> },
+            onDeleteAll = { }
         )
     }
 }
@@ -346,7 +369,8 @@ fun PeopleScreenEmptyPreview() {
             onAddPerson = { _, _ -> },
             onEditPerson = { _, _, _ -> },
             onDeletePerson = { },
-            onMovePerson = { _, _ -> }
+            onMovePerson = { _, _ -> },
+            onDeleteAll = { }
         )
     }
 }

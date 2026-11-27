@@ -10,9 +10,15 @@ Diese Regeln gelten immer und ohne Ausnahme.
 
 ## Spielinhalte niemals committen
 
-- Die Spielinhalte in `app/src/main/res/xml/game_content_structured.xml` dürfen nie in Git landen –
+- Die echten Spielinhalte liegen außerhalb des Projekts in dem Ordner, den `gameContent.dir` in
+  `local.properties` angibt (`res/xml/game_content_structured.xml`). Dieser Ordner hat ein eigenes,
+  rein lokales Git-Repo ohne Remote.
+- Die Spielinhalte dürfen nie in das Git dieses Projekts landen –
   weder die Datei selbst noch einzelne Texte daraus, die in andere Dateien kopiert wurden
   (Code, Compose-Previews, Tests, README, Kommentare, Commit-Messages).
+- Die Inhaltsdatei nicht zurück nach `app/src/main/res/xml/` kopieren (der Build bricht dann ab).
+- Dem Content-Repo nie einen Remote hinzufügen und dort nichts committen, außer der Nutzer
+  verlangt es ausdrücklich.
 - Kein `git add -f`/`--force` auf ignorierte Dateien und die Regel nicht aus `.gitignore` entfernen.
 - Für Beispiele nur neutrale Platzhalter verwenden (siehe `app/game-content-example/`).
 - Git-Hooks nie mit `--no-verify` umgehen.

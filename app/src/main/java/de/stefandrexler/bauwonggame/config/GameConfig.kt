@@ -22,6 +22,9 @@ object GameConfig {
     /** Ab welcher Runde "Zeitaufgaben" verfügbar werden */
     const val ROUND_TIMED_TASKS = 12
 
+    /** Ab welcher Runde "Aufgabenketten" verfügbar werden */
+    const val ROUND_TASK_CHAINS = 12
+
     /** Ab welcher Runde "Regeln" verfügbar werden */
     const val ROUND_RULES = 15
 
@@ -30,6 +33,15 @@ object GameConfig {
 
     /** Ab welcher Runde "Geheime Umfrage" verfügbar wird */
     const val ROUND_SECRET_POLLS = 20
+
+    /** Ab welcher Runde "Würdest du lieber" verfügbar wird */
+    const val ROUND_EITHER_OR = 4
+
+    /** Ab welcher Runde "Bombe" verfügbar wird */
+    const val ROUND_BOMB = 15
+
+    /** Ab welcher Runde "Schätzfrage" verfügbar wird */
+    const val ROUND_ESTIMATE = 20
 
     /** Ab welcher Runde "Anonyme Fragen" eingeben aktiviert wird (nur einmalig) */
     const val ROUND_ANONYMOUS_QUESTIONS_INPUT = 22
@@ -60,6 +72,9 @@ object GameConfig {
     /** Wahrscheinlichkeit für "Zeitaufgaben" */
     const val WEIGHT_TIMED_TASKS = 0.2
 
+    /** Wahrscheinlichkeit für den Start einer "Aufgabenkette" (Folgeschritte kommen automatisch) */
+    const val WEIGHT_TASK_CHAINS = 0.15
+
     /** Wahrscheinlichkeit für "Regeln" */
     const val WEIGHT_RULES = 0.1
 
@@ -68,6 +83,18 @@ object GameConfig {
 
     /** Wahrscheinlichkeit für "Geheime Umfrage" */
     const val WEIGHT_SECRET_POLLS = 0.1
+
+    /** Wahrscheinlichkeit für "Würdest du lieber" */
+    const val WEIGHT_EITHER_OR = 0.4
+
+    /** Wahrscheinlichkeit für "Bombe" (sehr selten) */
+    const val WEIGHT_BOMB = 0.05
+
+    /** Wahrscheinlichkeit für "Schätzfrage" (sehr selten) */
+    const val WEIGHT_ESTIMATE = 0.05
+
+    /** Mindestanzahl Runden zwischen zwei Auftritten von Bombe bzw. Schätzfrage */
+    const val RARE_MODE_COOLDOWN_ROUNDS = 20
 
     /** Wahrscheinlichkeit für "Anonyme Fragen Input" (wenn verfügbar) */
     const val WEIGHT_ANONYMOUS_QUESTIONS_INPUT = 0.06
@@ -80,11 +107,21 @@ object GameConfig {
     /** Wahrscheinlichkeit dass eigene Aufgaben/Fragen statt App-Inhalte verwendet werden */
     const val WEIGHT_USER_CONTENT = 0.7
 
-    // ==================== Spieler-Wiederholungen ====================
+    // ==================== Regeln ====================
 
-    /** Mindestanzahl an Spielern die berücksichtigt werden sollen (um Wiederholungen zu vermeiden)*/
-    const val MIN_RECENT_PLAYERS_RATIO = 0.5 // 50% der Spieler
+    /** Wie viele Runden eine Regel gilt, wenn im Inhalt keine (oder 0) Runden angegeben sind */
+    const val DEFAULT_RULE_ROUNDS = 5
 
+    // ==================== Bombe ====================
+
+    /** Standard-Mindestzeit der Bombe in Sekunden, wenn im Inhalt keine angegeben ist */
+    const val BOMB_MIN_SECONDS = 15
+
+    /** Standard-Höchstzeit der Bombe in Sekunden, wenn im Inhalt keine angegeben ist */
+    const val BOMB_MAX_SECONDS = 40
+
+    /** Letzter Anteil der Zeit, in dem der Puls schneller wird (0.0 = nie beschleunigen) */
+    const val BOMB_ACCELERATE_FRACTION = 0.25
 
 
     /** Wahrscheinlichkeit für "Zeitaufgaben" */

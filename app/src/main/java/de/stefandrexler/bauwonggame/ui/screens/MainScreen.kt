@@ -61,23 +61,16 @@ fun MainScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(32.dp)
         ) {
-            // Titel mit Glow-Effekt
+            // Titel
             Text(
-                text = "Truth",
+                text = "Bauwong",
                 fontSize = 56.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Pink500,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "or",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Light,
-                color = TextMuted,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Dare",
+                text = "Game",
                 fontSize = 56.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Purple500,

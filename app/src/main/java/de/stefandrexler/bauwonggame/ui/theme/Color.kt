@@ -25,6 +25,18 @@ val CustomTaskEnd = Color(0xFF8B5CF6)
 val TaskStart = Color(0xFFF59E0B)
 val TaskEnd = Color(0xFFDC2626)
 
+// Würdest du lieber (Option A / Option B), Schätzfrage, Bombe
+val EitherOrAStart = Color(0xFFF97316)
+val EitherOrAEnd = Color(0xFFF59E0B)
+val EitherOrBStart = Color(0xFF3B82F6)
+val EitherOrBEnd = Color(0xFF6366F1)
+val EitherOrStart = Color(0xFFF59E0B)
+val EitherOrEnd = Color(0xFF3B82F6)
+val EstimateStart = Color(0xFF0D9488)
+val EstimateEnd = Color(0xFF2563EB)
+val BombStart = Color(0xFFB91C1C)
+val BombEnd = Color(0xFFEA580C)
+
 // Hintergrund
 val DarkBackground = Color(0xFF0F172A)
 val DarkSurface = Color(0xFF1E293B)

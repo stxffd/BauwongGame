@@ -56,6 +56,24 @@
         <item penaltyShots="1" penaltyRemove="0" category="0">Beispiel-Gruppenaufgabe</item>
     </groupTasks>
 
+    <!-- Aufgabenketten: mehrere Aufgaben, die nacheinander kommen. Wird eine Kette gezogen, erscheint
+         der erste Schritt, die weiteren folgen automatisch in den nächsten Runden.
+         category steht an der <chain>. Pro <step> optional:
+           seconds = Aufgabe auf Zeit (ohne = normale Aufgabe)
+           penaltyShots/penaltyRemove = Strafe bei Verweigerung
+           delay = Anzahl anderer Runden vor diesem Schritt (Standard 0 = direkt danach)
+         Platzhalter (%s usw.) werden pro Schritt unabhängig ausgelost. -->
+    <taskChains>
+        <chain category="0">
+            <step penaltyShots="1">Beispiel-Kette Schritt 1</step>
+            <step seconds="30" penaltyShots="1">Beispiel-Kette Schritt 2 (direkt danach, auf Zeit)</step>
+        </chain>
+        <chain category="0">
+            <step>Beispiel-Kette Schritt 1</step>
+            <step delay="3" penaltyShots="2">Beispiel-Kette Schritt 2 (3 Runden später)</step>
+        </chain>
+    </taskChains>
+
     <!-- Regeln: rounds = Anzahl Runden, die die Regel gilt -->
     <rules>
         <rule rounds="5" category="0">Beispielregel</rule>
@@ -70,4 +88,24 @@
     <secretPolls>
         <poll category="0">Beispiel: Hast du schon einmal …?</poll>
     </secretPolls>
+
+    <!-- Würdest du lieber A oder B? Der Inhalt steht in den Attributen (Sonderzeichen escapen, z. B. &quot;).
+         loser = "minority" (Minderheit bestraft, Standard) oder "majority" (Mehrheit bestraft)
+         shots = Schlücke, remove = Kleidungsstücke; sind beide gesetzt, darf die Person wählen -->
+    <wouldYouRather>
+        <item optionA="Beispiel-Option A" optionB="Beispiel-Option B" loser="minority" shots="1" remove="0" category="0" />
+        <item optionA="Beispiel-Option C" optionB="Beispiel-Option D" loser="majority" shots="1" remove="0" category="0" />
+    </wouldYouRather>
+
+    <!-- Schätzfragen (sehr selten): answer = richtige Antwort als Text, unit = optionale Einheit.
+         Strafe (shots/remove) trifft den, der am weitesten danebenliegt. -->
+    <estimates>
+        <item answer="42" unit="Beispieleinheiten" shots="1" remove="0" category="0">Beispiel-Schätzfrage</item>
+    </estimates>
+
+    <!-- Bombe (sehr selten): Aufgabe/Kategorie als Text. minSeconds/maxSeconds = Zeitfenster, in dem die Bombe
+         zufällig hochgeht (optional). Die Strafe trifft den, der das Handy beim Explodieren hält. -->
+    <bombs>
+        <item minSeconds="15" maxSeconds="40" shots="2" remove="0" category="0">Beispiel-Aufgabe: Nennt reihum etwas zu einem Thema</item>
+    </bombs>
 </gameContent>
