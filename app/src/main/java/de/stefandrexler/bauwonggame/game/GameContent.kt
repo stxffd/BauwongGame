@@ -21,8 +21,9 @@ data class TimedDareContent(val person: Person?, val challenge: String, val seco
 data class WouldYouRatherContent(val question: String, val loserShots: Int = 1) : GameContent
 data class NeverHaveIEverContent(val statement: String, val shots: Int = 1) : GameContent
 data class DrinkingGameContent(val instruction: String, val shots: Int = 0) : GameContent
-data class TaskContent(val task: String, val penaltyShots: Int = 0, val penaltyRemove: Int = 0) : GameContent
-data class TimedTaskContent(val task: String, val seconds: Int, val penaltyShots: Int = 0, val penaltyRemove: Int = 0) : GameContent
+// playerName: wer bei dieser Aufgabe dran ist (z. B. die feste Person %p einer Aufgabenkette), sonst null = alle
+data class TaskContent(val task: String, val penaltyShots: Int = 0, val penaltyRemove: Int = 0, val playerName: String? = null) : GameContent
+data class TimedTaskContent(val task: String, val seconds: Int, val penaltyShots: Int = 0, val penaltyRemove: Int = 0, val playerName: String? = null) : GameContent
 
 // Custom Tasks - analog zu Anonymous Questions
 data class CustomTaskExplanation(val onStart: () -> GameContent) : GameContent

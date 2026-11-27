@@ -239,7 +239,8 @@ private fun RenderContent(
                 task = content.task,
                 penaltyShots = content.penaltyShots,
                 penaltyRemove = content.penaltyRemove,
-                onNextClick = onNext
+                onNextClick = onNext,
+                playerName = content.playerName
             )
         }
 
@@ -259,7 +260,8 @@ private fun RenderContent(
                 seconds = content.seconds,
                 penaltyShots = content.penaltyShots,
                 penaltyRemove = content.penaltyRemove,
-                onNextClick = onNext
+                onNextClick = onNext,
+                playerName = content.playerName
             )
         }
 

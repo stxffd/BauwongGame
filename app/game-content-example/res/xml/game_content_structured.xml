@@ -11,7 +11,13 @@
       gender   = "m" nur für Männer, "w" nur für Frauen, ohne Attribut = für alle
     Platzhalter im Text:
       %s = beliebiger Spieler, %m = männlicher Spieler, %w = weiblicher Spieler,
-      %a = Spieler anderen Geschlechts
+      %a = Spieler anderen Geschlechts,
+      %p = feste Person (alle %p im Text sind derselbe Spieler; in Aufgabenketten über alle Schritte),
+      %q = fester Partner von %p (bevorzugt anderen Geschlechts)
+    Kategorien einheitlich vergeben:
+      0 = nichts mit Flirten, Liebe, Sex oder Nacktheit
+      1 = Flirten, Dating, Beziehung, Küssen, Kuscheln, Massage, Nacktheit ohne sexuellen Bezug
+      2 = Sex, Sexpraktiken, Pornos, Masturbation, Sexspielzeug, Nacktfotos, Strip/Lapdance
 -->
 <gameContent>
     <!-- Wahrheit: altShots = Shots als Alternative, altRemove = Kleidungsstücke als Alternative -->
@@ -62,11 +68,14 @@
            seconds = Aufgabe auf Zeit (ohne = normale Aufgabe)
            penaltyShots/penaltyRemove = Strafe bei Verweigerung
            delay = Anzahl anderer Runden vor diesem Schritt (Standard 0 = direkt danach)
-         Platzhalter (%s usw.) werden pro Schritt unabhängig ausgelost. -->
+         Platzhalter: %p und %q bleiben in ALLEN Schritten einer Kette dieselbe Person
+         (%p = Hauptperson, deren Name auch oben auf der Karte steht; %q = Partner, bevorzugt
+         anderen Geschlechts). %s, %a usw. werden pro Schritt neu ausgelost.
+         Ohne Platzhalter gilt ein Schritt für alle. -->
     <taskChains>
         <chain category="0">
-            <step penaltyShots="1">Beispiel-Kette Schritt 1</step>
-            <step seconds="30" penaltyShots="1">Beispiel-Kette Schritt 2 (direkt danach, auf Zeit)</step>
+            <step penaltyShots="1">Beispiel-Kette Schritt 1 für %p</step>
+            <step seconds="30" penaltyShots="1">Beispiel-Kette Schritt 2 für %p und %q (direkt danach, auf Zeit)</step>
         </chain>
         <chain category="0">
             <step>Beispiel-Kette Schritt 1</step>
@@ -106,6 +115,6 @@
     <!-- Bombe (sehr selten): Aufgabe/Kategorie als Text. minSeconds/maxSeconds = Zeitfenster, in dem die Bombe
          zufällig hochgeht (optional). Die Strafe trifft den, der das Handy beim Explodieren hält. -->
     <bombs>
-        <item minSeconds="15" maxSeconds="40" shots="2" remove="0" category="0">Beispiel-Aufgabe: Nennt reihum etwas zu einem Thema</item>
+        <item minSeconds="10" maxSeconds="30" shots="2" remove="0" category="0">Beispiel-Aufgabe: Nennt reihum etwas zu einem Thema</item>
     </bombs>
 </gameContent>

@@ -930,7 +930,8 @@ fun TaskCard(
     penaltyShots: Int = 0,
     penaltyRemove: Int = 0,
     onNextClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playerName: String? = null
 ) {
     val hasPenalty = penaltyShots > 0 || penaltyRemove > 0
 
@@ -948,6 +949,8 @@ fun TaskCard(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 24.dp)
         )
+
+        PlayerTurnLabel(playerName)
 
         Spacer(modifier = Modifier.height(32.dp))
 
@@ -1037,6 +1040,20 @@ fun TaskCard(
     }
 }
 
+/** Zeigt unter dem Titel, wer bei einer Aufgabe dran ist. Ohne Namen (= alle) wird nichts angezeigt. */
+@Composable
+private fun PlayerTurnLabel(playerName: String?) {
+    if (playerName == null) return
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = "$playerName ist dran!",
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextWhite,
+        textAlign = TextAlign.Center
+    )
+}
+
 // ==================== AUFGABE AUF ZEIT KARTE ====================
 
 @Composable
@@ -1046,7 +1063,8 @@ fun TimedTaskCard(
     penaltyShots: Int = 0,
     penaltyRemove: Int = 0,
     onNextClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playerName: String? = null
 ) {
     val hasPenalty = penaltyShots > 0 || penaltyRemove > 0
     var timeLeft by remember { mutableFloatStateOf(seconds.toFloat()) }
@@ -1081,6 +1099,8 @@ fun TimedTaskCard(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 16.dp)
         )
+
+        PlayerTurnLabel(playerName)
 
         Spacer(modifier = Modifier.height(24.dp))
 

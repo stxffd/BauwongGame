@@ -89,7 +89,8 @@ object GameEngine {
         val seconds: Int,
         val penaltyShots: Int,
         val penaltyRemove: Int,
-        val dueRound: Int
+        val dueRound: Int,
+        val playerName: String? = null
     )
     private val pendingChainSteps = mutableListOf<PendingChainStep>()
 
@@ -440,7 +441,8 @@ object GameEngine {
                     .put("seconds", it.seconds)
                     .put("shots", it.penaltyShots)
                     .put("remove", it.penaltyRemove)
-                    .put("due", it.dueRound))
+                    .put("due", it.dueRound)
+                    .apply { it.playerName?.let { name -> put("player", name) } })
             }
         })
     }.toString()
@@ -512,7 +514,8 @@ object GameEngine {
                         seconds = s.optInt("seconds"),
                         penaltyShots = s.optInt("shots"),
                         penaltyRemove = s.optInt("remove"),
-                        dueRound = s.optInt("due")
+                        dueRound = s.optInt("due"),
+                        playerName = if (s.has("player")) s.getString("player") else null
                     ))
                 }
             }
@@ -552,23 +555,68 @@ object GameEngine {
         return player
     }
 
+    /** Platzhalter für die feste Hauptperson bzw. den festen Partner (siehe [replacePlaceholders]). */
+    private const val FIXED_PLAYER = "%p"
+    private const val FIXED_PARTNER = "%q"
+
+    private fun usesFixedPlayers(text: String) = FIXED_PLAYER in text || FIXED_PARTNER in text
+
+    /**
+     * Lost die feste Hauptperson (%p) und - falls [needPartner] - einen festen Partner (%q) aus.
+     * Der Partner ist nach Möglichkeit vom anderen Geschlecht als die Hauptperson.
+     */
+    private fun pickFixedPlayers(needPartner: Boolean, exclude: Person? = null): Pair<Person?, Person?> {
+        val all = PeopleRepository.getAll()
+        val main = all.filter { it != exclude }.ifEmpty { all }.randomOrNull() ?: return null to null
+        if (!needPartner) return main to null
+        val others = all.filter { it != main && it != exclude }.ifEmpty { all.filter { it != main } }
+        val opposite = others.filter {
+            (main.gender == Gender.MALE && it.gender == Gender.FEMALE) ||
+                (main.gender == Gender.FEMALE && it.gender == Gender.MALE)
+        }
+        return main to opposite.ifEmpty { others }.randomOrNull()
+    }
+
     /**
      * Ersetzt Platzhalter in Texten:
-     * - %s = beliebiger Spieler (außer excludePlayer)
+     * - %p = feste Person: alle Vorkommen bekommen denselben Namen (in Aufgabenketten über alle
+     *   Schritte hinweg, siehe [fixedPlayer])
+     * - %q = fester Partner von %p, nach Möglichkeit anderen Geschlechts
+     * - %s = beliebiger Spieler (außer excludePlayer, %p und %q)
      * - %m = männlicher Spieler
      * - %w = weibliche Spieler
-     * - %a = Spieler des anderen Geschlechts (relativ zu excludePlayer)
+     * - %a = Spieler des anderen Geschlechts (relativ zu excludePlayer, sonst zu %p)
      *
-     * Bei mehreren gleichen Platzhaltern werden verschiedene Personen ausgewählt.
+     * Bei mehreren gleichen Platzhaltern (außer %p/%q) werden verschiedene Personen ausgewählt.
      */
-    private fun replacePlaceholders(text: String, excludePlayer: Person? = null): String {
+    private fun replacePlaceholders(
+        text: String,
+        excludePlayer: Person? = null,
+        fixedPlayer: Person? = null,
+        fixedPartner: Person? = null
+    ): String {
+        // Feste Personen: vorgegeben (z. B. pro Aufgabenkette) oder für diesen Text ausgelost
+        var main = fixedPlayer
+        var partner = fixedPartner
+        if (main == null && usesFixedPlayers(text)) {
+            val picked = pickFixedPlayers(FIXED_PARTNER in text, excludePlayer)
+            main = picked.first
+            partner = partner ?: picked.second
+        } else if (partner == null && FIXED_PARTNER in text) {
+            partner = pickFixedPlayers(true, excludePlayer).second
+        }
+
         val allPlayers = PeopleRepository.getAll()
-        val availablePlayers = allPlayers.filter { it != excludePlayer }.toMutableList()
+        val availablePlayers = allPlayers
+            .filter { it != excludePlayer && it != main && it != partner }
+            .ifEmpty { allPlayers.filter { it != excludePlayer } }
+            .toMutableList()
         val malePlayers = availablePlayers.filter { it.gender == Gender.MALE }.toMutableList()
         val femalePlayers = availablePlayers.filter { it.gender == Gender.FEMALE }.toMutableList()
 
-        // Spieler des anderen Geschlechts (relativ zum aktuellen Spieler)
-        val oppositeGenderPlayers = when (excludePlayer?.gender) {
+        // Spieler des anderen Geschlechts (relativ zum aktuellen Spieler bzw. zu %p)
+        val reference = excludePlayer ?: main
+        val oppositeGenderPlayers = when (reference?.gender) {
             Gender.MALE -> femalePlayers.toMutableList()
             Gender.FEMALE -> malePlayers.toMutableList()
             else -> availablePlayers.toMutableList() // Bei DIVERSE oder null: beliebiger Spieler
@@ -578,6 +626,8 @@ object GameEngine {
         val usedPlayers = mutableSetOf<Person>()
 
         var result = text
+        main?.let { result = result.replace(FIXED_PLAYER, it.name) }
+        partner?.let { result = result.replace(FIXED_PARTNER, it.name) }
         var count = 0
 
         // Hilfsfunktion um einen Spieler aus einer Liste zu wählen und zu entfernen
@@ -1151,9 +1201,15 @@ object GameEngine {
         if (settings.enableEitherOr && unlocked(GameConfig.ROUND_EITHER_OR)) {
             candidates += Candidate(GameConfig.WEIGHT_EITHER_OR) {
                 pickUnused(structuredEitherOr, usedEitherOr) { isCategoryMatch(it.category) }?.let { item ->
+                    // %p/%q sollen in beiden Optionen dieselbe Person sein
+                    val (main, partner) = if (usesFixedPlayers(item.optionA) || usesFixedPlayers(item.optionB)) {
+                        pickFixedPlayers(FIXED_PARTNER in item.optionA || FIXED_PARTNER in item.optionB)
+                    } else {
+                        null to null
+                    }
                     val content = EitherOrContent(
-                        optionA = replacePlaceholders(item.optionA),
-                        optionB = replacePlaceholders(item.optionB),
+                        optionA = replacePlaceholders(item.optionA, fixedPlayer = main, fixedPartner = partner),
+                        optionB = replacePlaceholders(item.optionB, fixedPlayer = main, fixedPartner = partner),
                         loser = item.loser,
                         shots = item.shots,
                         remove = item.remove
@@ -1290,10 +1346,24 @@ object GameEngine {
      * in der sie fällig werden, und gibt den ersten Schritt zurück.
      */
     private fun startChain(chain: StructuredChain, round: Int): PendingChainStep {
+        // %p und %q werden einmal pro Kette ausgelost und bleiben in allen Schritten gleich
+        val (main, partner) = if (chain.steps.any { usesFixedPlayers(it.text) }) {
+            pickFixedPlayers(chain.steps.any { FIXED_PARTNER in it.text })
+        } else {
+            null to null
+        }
         var due = round
         val steps = chain.steps.mapIndexed { index, step ->
             if (index > 0) due += 1 + step.delay
-            PendingChainStep(replacePlaceholders(step.text), step.seconds, step.penaltyShots, step.penaltyRemove, due)
+            PendingChainStep(
+                text = replacePlaceholders(step.text, fixedPlayer = main, fixedPartner = partner),
+                seconds = step.seconds,
+                penaltyShots = step.penaltyShots,
+                penaltyRemove = step.penaltyRemove,
+                dueRound = due,
+                // Name oben auf der Karte, wenn der Schritt die feste Person betrifft
+                playerName = main?.name?.takeIf { FIXED_PLAYER in step.text }
+            )
         }
         pendingChainSteps.clear()
         pendingChainSteps.addAll(steps.drop(1))
@@ -1302,9 +1372,9 @@ object GameEngine {
 
     private fun chainStepContent(step: PendingChainStep): GameContent =
         if (step.seconds > 0) {
-            TimedTaskContent(step.text, step.seconds, step.penaltyShots, step.penaltyRemove)
+            TimedTaskContent(step.text, step.seconds, step.penaltyShots, step.penaltyRemove, step.playerName)
         } else {
-            TaskContent(step.text, step.penaltyShots, step.penaltyRemove)
+            TaskContent(step.text, step.penaltyShots, step.penaltyRemove, step.playerName)
         }
 
     private fun createCustomTaskPrompt(players: List<Person>, index: Int): GameContent {

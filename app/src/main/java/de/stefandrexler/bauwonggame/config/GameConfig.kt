@@ -115,10 +115,10 @@ object GameConfig {
     // ==================== Bombe ====================
 
     /** Standard-Mindestzeit der Bombe in Sekunden, wenn im Inhalt keine angegeben ist */
-    const val BOMB_MIN_SECONDS = 15
+    const val BOMB_MIN_SECONDS = 10
 
     /** Standard-Höchstzeit der Bombe in Sekunden, wenn im Inhalt keine angegeben ist */
-    const val BOMB_MAX_SECONDS = 40
+    const val BOMB_MAX_SECONDS = 30
 
     /** Letzter Anteil der Zeit, in dem der Puls schneller wird (0.0 = nie beschleunigen) */
     const val BOMB_ACCELERATE_FRACTION = 0.25
