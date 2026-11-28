@@ -124,6 +124,16 @@ private fun RenderContent(
     onContentChange: (GameContent) -> Unit //for updating content within the current content
 ) {
     when (content) {
+        is TruthOrDareExplanation -> {
+            ExplanationCard(
+                title = "Wahrheit oder Pflicht",
+                explanation = "Wer an der Reihe ist, wählt Wahrheit oder Pflicht. Bei Wahrheit beantwortest du die Frage ehrlich, bei Pflicht führst du die Aufgabe aus. Niemand darf öfter als dreimal hintereinander dasselbe wählen!",
+                onNextClick = { onContentChange(content.getNextContent()) },
+                colorStart = Purple500,
+                colorEnd = Purple700
+            )
+        }
+
         is TruthOrDareChoice -> {
             TruthOrDareChoiceCard(
                 player = content.person,
@@ -558,6 +568,7 @@ private fun RenderContent(
 private fun getColorsForContent(content: GameContent?): Pair<Color, Color> {
     val explanationColors = Pair(ExplanationStart, ExplanationEnd)
     return when (content) {
+        is TruthOrDareExplanation -> explanationColors
         is TruthOrDareChoice -> Pair(Purple500, Purple700)
         is TruthContent -> Pair(TruthStart, TruthEnd)
         is DareContent -> Pair(DareStart, DareEnd)

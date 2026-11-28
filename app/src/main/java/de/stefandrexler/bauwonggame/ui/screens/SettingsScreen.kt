@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -163,6 +164,11 @@ fun SettingsScreen(
         SettingsSection(title = "Weitere Optionen") {
             SettingsSwitch(
                 title = "Langsames Hinzufügen von Modi",
+                subtitle = if (settings.enableProgressiveMode) {
+                    "Die Modi kommen nach und nach in zufälliger Reihenfolge dazu, jeweils mit Erklärung"
+                } else {
+                    "Alle Modi sofort, ohne Erklärungen"
+                },
                 checked = settings.enableProgressiveMode,
                 onCheckedChange = { onSettingsChange(settings.copy(enableProgressiveMode = it)) }
             )
@@ -202,19 +208,31 @@ private fun SettingsSection(
 private fun SettingsSwitch(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            fontSize = 18.sp,
-            color = TextWhite
-        )
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(
+                text = title,
+                fontSize = 18.sp,
+                color = TextWhite
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    fontSize = 14.sp,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

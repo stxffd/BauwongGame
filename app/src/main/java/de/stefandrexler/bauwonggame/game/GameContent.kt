@@ -156,6 +156,7 @@ data class AnonymousQuestionDisplay(
 data class AnonymousQuestion(val targetName: String, val question: String)
 
 // Explanation types - shown once before first use of each mode, with callback to actual content
+data class TruthOrDareExplanation(val getNextContent: () -> GameContent) : GameContent
 data class WhoWouldRatherExplanation(val getNextContent: () -> GameContent) : GameContent
 data class NeverHaveIEverExplanation(val getNextContent: () -> GameContent) : GameContent
 data class DrinkingGameExplanation(val getNextContent: () -> GameContent) : GameContent

@@ -1,53 +1,52 @@
 package de.stefandrexler.bauwonggame.config
 
+import de.stefandrexler.bauwonggame.game.GameModes
+
 /**
  * Zentrale Konfiguration für alle Spiel-Parameter
  */
 object GameConfig {
 
-    // ==================== Runden-Aktivierung ====================
+    // ==================== Langsames Hinzufügen von Modi ====================
+    // Ist die Einstellung an, kommen die Modi in grob gestufter, zufälliger Reihenfolge nach und
+    // nach dazu. Jeder neue Modus wird in seiner Freischalt-Runde sicher gezeigt (mit Erklärung).
 
-    /** Ab welcher Runde "Wer würde eher" verfügbar wird */
-    const val ROUND_WHO_WOULD_RATHER = 3
+    /**
+     * Stufen für die Reihenfolge: einfache Modi eher früh, aufwendige eher spät. Der Startmodus
+     * kommt immer aus der ersten Stufe (sofern dort einer aktiviert ist). Aufgabenketten werden
+     * zusammen mit den Aufgaben freigeschaltet.
+     */
+    val UNLOCK_TIERS: List<List<String>> = listOf(
+        listOf(
+            GameModes.TRUTH_OR_DARE, GameModes.WHO_WOULD_RATHER, GameModes.EITHER_OR,
+            GameModes.NEVER_HAVE_I_EVER, GameModes.DRINKING_GAME
+        ),
+        listOf(GameModes.TASKS, GameModes.TIMED_TASKS, GameModes.RULES, GameModes.BOMB, GameModes.ESTIMATE),
+        listOf(
+            GameModes.SECRET_VOTING, GameModes.SECRET_POLLS,
+            GameModes.ANONYMOUS_QUESTIONS_INPUT, GameModes.CUSTOM_TASKS_INPUT
+        )
+    )
 
-    /** Ab welcher Runde "Ich hab noch nie" verfügbar wird */
-    const val ROUND_NEVER_HAVE_I_EVER = 6
+    /** Wie stark sich benachbarte Stufen beim Mischen überlappen (0 = streng nacheinander) */
+    const val UNLOCK_TIER_OVERLAP = 0.5
 
-    /** Ab welcher Runde "Trinkspiele" verfügbar werden */
-    const val ROUND_DRINKING_GAME = 9
+    /** Bis zu dieser Runde sollen alle aktivierten Modi freigeschaltet sein */
+    const val UNLOCK_TARGET_ROUND = 25
 
-    /** Ab welcher Runde "Aufgaben" verfügbar werden */
-    const val ROUND_TASKS = 12
+    /** Mindestabstand in Runden zwischen zwei neuen Modi */
+    const val UNLOCK_GAP_MIN = 2
 
-    /** Ab welcher Runde "Zeitaufgaben" verfügbar werden */
-    const val ROUND_TIMED_TASKS = 12
+    /** Höchstabstand in Runden zwischen zwei neuen Modi */
+    const val UNLOCK_GAP_MAX = 5
 
-    /** Ab welcher Runde "Aufgabenketten" verfügbar werden */
-    const val ROUND_TASK_CHAINS = 12
+    // ==================== Eingabe-Runden (Anonyme Fragen, Eigene Aufgaben) ====================
 
-    /** Ab welcher Runde "Regeln" verfügbar werden */
-    const val ROUND_RULES = 15
+    /** Ab welcher Runde die erste Eingabe-Runde kommen kann, wenn alle Modi sofort aktiv sind */
+    const val INPUT_FIRST_ROUND = 5
 
-    /** Ab welcher Runde "Geheime Abstimmung" verfügbar wird */
-    const val ROUND_SECRET_VOTING = 18
-
-    /** Ab welcher Runde "Geheime Umfrage" verfügbar wird */
-    const val ROUND_SECRET_POLLS = 20
-
-    /** Ab welcher Runde "Würdest du lieber" verfügbar wird */
-    const val ROUND_EITHER_OR = 4
-
-    /** Ab welcher Runde "Bombe" verfügbar wird */
-    const val ROUND_BOMB = 15
-
-    /** Ab welcher Runde "Schätzfrage" verfügbar wird */
-    const val ROUND_ESTIMATE = 20
-
-    /** Ab welcher Runde "Anonyme Fragen" eingeben aktiviert wird (nur einmalig) */
-    const val ROUND_ANONYMOUS_QUESTIONS_INPUT = 22
-
-    /** Ab welcher Runde "Eigene Aufgaben" eingeben aktiviert wird (nur einmalig) */
-    const val ROUND_CUSTOM_TASKS_INPUT = 22
+    /** Mindestanzahl Runden zwischen zwei Eingabe-Runden derselben Art */
+    const val INPUT_COOLDOWN_ROUNDS = 22
 
 
     // ==================== Wahrscheinlichkeiten (0.0 - 1.0) ====================

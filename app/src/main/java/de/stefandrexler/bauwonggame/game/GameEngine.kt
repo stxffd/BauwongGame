@@ -5,6 +5,7 @@ import de.stefandrexler.bauwonggame.R
 import de.stefandrexler.bauwonggame.config.GameConfig
 import de.stefandrexler.bauwonggame.model.Gender
 import de.stefandrexler.bauwonggame.model.Person
+import de.stefandrexler.bauwonggame.model.Settings
 import de.stefandrexler.bauwonggame.repo.PeopleRepository
 import de.stefandrexler.bauwonggame.repo.SettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,6 +121,13 @@ object GameEngine {
 
     fun hasActiveGame(): Boolean = currentRound > 0
     private val shownExplanations = mutableSetOf<String>()
+
+    // Langsames Hinzufügen von Modi: noch nicht freigeschaltete Modi in der Reihenfolge, in der sie
+    // dazukommen, die bereits freigeschalteten und die Runde, ab der der nächste neue Modus kommt.
+    // Die Liste enthält auch deaktivierte Modi, damit sie nach dem Einschalten an ihrer Stelle kommen.
+    private val unlockQueue: MutableList<String> = newUnlockQueue().toMutableList()
+    private val unlockedModes = mutableSetOf<String>()
+    private var nextUnlockRound = 1
 
     // rule tracking
     private var currentRule: String? = null
@@ -409,6 +417,10 @@ object GameEngine {
         currentRound = 0
         lastAnonymousQuestionsInputRound = 0
         lastCustomTasksInputRound = 0
+        unlockQueue.clear()
+        unlockQueue.addAll(newUnlockQueue())
+        unlockedModes.clear()
+        nextUnlockRound = 1
         currentContent = null // zuletzt: speichert den zurückgesetzten Stand
     }
 
@@ -437,6 +449,9 @@ object GameEngine {
         put("customTasks", JSONArray(pendingCustomTasks.toList()))
         put("lastAnonymousInputRound", lastAnonymousQuestionsInputRound)
         put("lastCustomInputRound", lastCustomTasksInputRound)
+        put("unlockQueue", JSONArray(unlockQueue.toList()))
+        put("unlockedModes", JSONArray(unlockedModes.toList()))
+        put("nextUnlockRound", nextUnlockRound)
         currentRule?.let { put("rule", it) }
         put("ruleRoundsRemaining", ruleRoundsRemaining)
         put("chainSteps", JSONArray().apply {
@@ -525,11 +540,61 @@ object GameEngine {
                     ))
                 }
             }
+
+            restoreUnlockState(o)
         } catch (_: JSONException) {
             // Gespeicherter Stand unlesbar - mit einem frischen Spiel beginnen
             reset()
         }
     }
+
+    /**
+     * Stellt den Stand des langsamen Hinzufügens wieder her. Muss nach den übrigen Werten laufen,
+     * weil Spielstände älterer Versionen daraus abgeleitet werden: Wahrheit oder Pflicht und alle
+     * Modi, deren Erklärung schon gezeigt wurde, gelten dann als freigeschaltet.
+     */
+    private fun restoreUnlockState(o: JSONObject) {
+        unlockQueue.clear()
+        unlockedModes.clear()
+        val queue = o.optJSONArray("unlockQueue")
+        if (queue != null) {
+            for (i in 0 until queue.length()) unlockQueue.add(queue.getString(i))
+            o.optJSONArray("unlockedModes")?.let { arr ->
+                for (i in 0 until arr.length()) unlockedModes.add(arr.getString(i))
+            }
+            nextUnlockRound = o.optInt("nextUnlockRound", currentRound + 1)
+        } else {
+            if (currentRound > 0) unlockedModes.add(GameModes.TRUTH_OR_DARE)
+            shownExplanations.mapNotNullTo(unlockedModes) { LEGACY_EXPLANATION_MODES[it] }
+            if (lastAnonymousQuestionsInputRound > 0) unlockedModes.add(GameModes.ANONYMOUS_QUESTIONS_INPUT)
+            if (lastCustomTasksInputRound > 0) unlockedModes.add(GameModes.CUSTOM_TASKS_INPUT)
+            nextUnlockRound = currentRound + 1
+        }
+        // Modi, die in keiner der beiden Listen stehen (alter Spielstand oder neuer Modus), hinten anhängen
+        unlockQueue.addAll(newUnlockQueue(exclude = unlockQueue.toSet() + unlockedModes))
+    }
+
+    /** Erklärungs-Kennung -> Modus, nur für Spielstände älterer Versionen (siehe [restoreUnlockState]) */
+    private val LEGACY_EXPLANATION_MODES = mapOf(
+        "WhoWouldRather" to GameModes.WHO_WOULD_RATHER,
+        "EitherOr" to GameModes.EITHER_OR,
+        "NeverHaveIEver" to GameModes.NEVER_HAVE_I_EVER,
+        "DrinkingGame" to GameModes.DRINKING_GAME,
+        "Task" to GameModes.TASKS,
+        "TimedTask" to GameModes.TIMED_TASKS,
+        "Rule" to GameModes.RULES,
+        "Bomb" to GameModes.BOMB,
+        "Estimate" to GameModes.ESTIMATE,
+        "SecretVoting" to GameModes.SECRET_VOTING,
+        "SecretPoll" to GameModes.SECRET_POLLS,
+    )
+
+    /** Neue grob gestufte, zufällige Reihenfolge aller Modi außer [exclude]. */
+    private fun newUnlockQueue(exclude: Set<String> = emptySet()): List<String> =
+        UnlockPlanner.shuffleTiered(
+            GameConfig.UNLOCK_TIERS.map { tier -> tier.filterNot { it in exclude } },
+            GameConfig.UNLOCK_TIER_OVERLAP
+        )
 
     private fun personToJson(person: Person): JSONObject =
         JSONObject().put("name", person.name).put("gender", person.gender.name)
@@ -942,13 +1007,20 @@ object GameEngine {
         return items[idx]
     }
 
-    /** Zeigt vor dem ersten Inhalt eines Modus einmalig dessen Erklärung an. */
+    /**
+     * Zeigt vor dem ersten Inhalt eines Modus einmalig dessen Erklärung an - nur beim langsamen
+     * Hinzufügen von Modi. Sind alle Modi sofort aktiv, gibt es keine Erklärungen.
+     */
     private fun withExplanation(
         mode: String,
         content: GameContent,
         explanation: (getNextContent: () -> GameContent) -> GameContent
     ): GameContent =
-        if (shownExplanations.add(mode)) explanation { content } else content
+        if (SettingsRepository.settings.enableProgressiveMode && shownExplanations.add(mode)) {
+            explanation { content }
+        } else {
+            content
+        }
 
     fun createSecretPollFlow(question: String, totalPlayers: Int): GameContent {
         return createSecretPollQuestion(question, 0, totalPlayers, 0, 0)
@@ -1096,12 +1168,22 @@ object GameEngine {
     }
 
 
-    /** Ein Spielmodus, der in dieser Runde gezogen werden kann. */
-    private class Candidate(val mode: String, val weight: Double, val create: () -> GameContent?)
+    /**
+     * Ein Spielmodus, der in dieser Runde gezogen werden kann. [unlockKey] ist der Eintrag, mit dem
+     * der Modus beim langsamen Hinzufügen freigeschaltet wird (Aufgabenketten mit den Aufgaben).
+     */
+    private class Candidate(
+        val mode: String,
+        val weight: Double,
+        val unlockKey: String = mode,
+        val create: () -> GameContent?
+    )
 
     /**
      * Lost gewichtet einen Modus aus [candidates] und erzeugt dessen Inhalt. Liefert ein Modus
-     * keinen Inhalt, wird unter den übrigen neu gelost. Merkt sich den gezogenen Modus in [lastMode].
+     * keinen Inhalt, wird unter den übrigen neu gelost. Merkt sich den gezogenen Modus in [lastMode]
+     * und als freigeschaltet - so geht es nach einem Wechsel auf langsames Hinzufügen mitten im
+     * Spiel nur mit den Modi weiter, die noch nicht dran waren.
      */
     private fun drawContent(candidates: List<Candidate>): GameContent? {
         val remaining = candidates.toMutableList()
@@ -1110,11 +1192,61 @@ object GameEngine {
             val content = candidate.create()
             if (content != null) {
                 lastMode = candidate.mode
+                if (unlockedModes.add(candidate.unlockKey)) unlockQueue.remove(candidate.unlockKey)
                 return content
             }
             remaining.remove(candidate)
         }
         return null
+    }
+
+    /**
+     * Langsames Hinzufügen: Ist eine Freischalt-Runde erreicht (oder [force]), wird der nächste
+     * mögliche Modus aus [unlockQueue] freigeschaltet und sofort gezeigt - beim ersten Auftritt mit
+     * seiner Erklärung. Der Startmodus kommt aus der ersten Stufe, sofern dort einer möglich ist.
+     * Ist gerade kein neuer Modus möglich, wird es in der nächsten Runde erneut versucht.
+     */
+    private fun unlockNextMode(candidates: List<Candidate>, playerCount: Int, force: Boolean): GameContent? {
+        if (!force && currentRound < nextUnlockRound) return null
+
+        val order = UnlockPlanner.unlockOrder(
+            queue = unlockQueue,
+            possible = candidates.map { it.unlockKey }.toSet(),
+            preferred = if (unlockedModes.isEmpty()) GameConfig.UNLOCK_TIERS.first().toSet() else emptySet()
+        )
+        for (key in order) {
+            val content = drawContent(candidates.filter { it.unlockKey == key }) ?: continue
+            val settings = SettingsRepository.settings
+            val remaining = unlockQueue.count { isModeEnabled(it, settings, playerCount) }
+            nextUnlockRound = currentRound + UnlockPlanner.nextGap(
+                currentRound = currentRound,
+                remaining = remaining,
+                targetRound = GameConfig.UNLOCK_TARGET_ROUND,
+                minGap = GameConfig.UNLOCK_GAP_MIN,
+                maxGap = GameConfig.UNLOCK_GAP_MAX
+            )
+            return content
+        }
+        return null
+    }
+
+    /** Ob ein Modus in den Einstellungen eingeschaltet ist (und mit [playerCount] Spielern spielbar). */
+    private fun isModeEnabled(mode: String, settings: Settings, playerCount: Int): Boolean = when (mode) {
+        GameModes.TRUTH_OR_DARE -> settings.enableTruthOrDare
+        GameModes.WHO_WOULD_RATHER -> settings.enableWhoWouldRather
+        GameModes.EITHER_OR -> settings.enableEitherOr
+        GameModes.NEVER_HAVE_I_EVER -> settings.enableNeverHaveIEver
+        GameModes.DRINKING_GAME -> settings.enableDrinkingGame
+        GameModes.TASKS, GameModes.TASK_CHAINS -> settings.enableTasks
+        GameModes.TIMED_TASKS -> settings.enableTimedTasks
+        GameModes.RULES -> settings.enableRules
+        GameModes.BOMB -> settings.enableBomb
+        GameModes.ESTIMATE -> settings.enableEstimates
+        GameModes.SECRET_VOTING -> settings.enableSecretVoting && playerCount >= 3
+        GameModes.SECRET_POLLS -> settings.enableSecretPolls
+        GameModes.ANONYMOUS_QUESTIONS_INPUT -> settings.enableAnonymousQuestions
+        GameModes.CUSTOM_TASKS_INPUT -> settings.enableCustomTasks
+        else -> false
     }
 
     fun nextContent(): GameContent? {
@@ -1144,12 +1276,18 @@ object GameEngine {
             return chainStepContent(chainStep).also { currentContent = it }
         }
 
-        // Erst den Modus auslosen, dann Inhalt (und ggf. Spieler) nur für diesen Modus ziehen.
+        // Beim langsamen Hinzufügen kommt in einer Freischalt-Runde zuerst der neue Modus.
+        // Sonst erst den Modus auslosen, dann Inhalt (und ggf. Spieler) nur für diesen Modus ziehen.
         // Für Abwechslung kommt derselbe Modus nicht zweimal hintereinander - nur wenn kein
-        // anderer Modus Inhalt liefert, darf der letzte Modus wiederholt werden.
+        // anderer Modus Inhalt liefert, darf der letzte Modus wiederholt werden. Liefert keiner
+        // der freigeschalteten Modi Inhalt, wird sofort der nächste neue Modus freigeschaltet.
         val candidates = buildCandidates(players)
-        val content = drawContent(candidates.filter { it.mode != lastMode })
-            ?: drawContent(candidates.filter { it.mode == lastMode })
+        val progressive = SettingsRepository.settings.enableProgressiveMode
+        val pool = if (progressive) candidates.filter { it.unlockKey in unlockedModes } else candidates
+        val content = (if (progressive) unlockNextMode(candidates, players.size, force = false) else null)
+            ?: drawContent(pool.filter { it.mode != lastMode })
+            ?: drawContent(pool.filter { it.mode == lastMode })
+            ?: (if (progressive) unlockNextMode(candidates, players.size, force = true) else null)
         if (content != null) {
             currentContent = content
             return content
@@ -1160,40 +1298,47 @@ object GameEngine {
     }
 
     /**
-     * Sammelt alle Modi, die in dieser Runde möglich sind. Die create-Funktionen ziehen den Inhalt
-     * erst, wenn der Modus tatsächlich ausgewählt wurde - so wird nichts "verbraucht", was nie
-     * angezeigt wird.
+     * Sammelt alle Modi, die in dieser Runde möglich sind - auch die beim langsamen Hinzufügen noch
+     * nicht freigeschalteten (das Filtern übernimmt [nextContent]). Die create-Funktionen ziehen den
+     * Inhalt erst, wenn der Modus tatsächlich ausgewählt wurde - so wird nichts "verbraucht", was
+     * nie angezeigt wird.
      */
     private fun buildCandidates(players: List<Person>): List<Candidate> {
         val settings = SettingsRepository.settings
         val round = currentRound
-        fun unlocked(fromRound: Int) = !settings.enableProgressiveMode || round >= fromRound
+
+        // Eingabe-Runden: die erste beim langsamen Hinzufügen, sobald sie an der Reihe ist, sonst ab
+        // INPUT_FIRST_ROUND; danach frühestens INPUT_COOLDOWN_ROUNDS Runden nach der letzten (0 = noch nie)
+        fun inputDue(lastInputRound: Int) =
+            if (lastInputRound == 0) {
+                settings.enableProgressiveMode || round >= GameConfig.INPUT_FIRST_ROUND
+            } else {
+                round - lastInputRound >= GameConfig.INPUT_COOLDOWN_ROUNDS
+            }
 
         val candidates = mutableListOf<Candidate>()
 
-        // Anonyme Fragen eingeben - frühestens ROUND_ANONYMOUS_QUESTIONS_INPUT Runden nach der letzten Eingabe
-        if (settings.enableAnonymousQuestions &&
-            round - lastAnonymousQuestionsInputRound >= GameConfig.ROUND_ANONYMOUS_QUESTIONS_INPUT) {
-            candidates += Candidate("ANONYMOUS_QUESTIONS_INPUT", GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT) {
+        // Anonyme Fragen eingeben (die Erklärung ist zugleich der Start - sie kommt immer)
+        if (settings.enableAnonymousQuestions && inputDue(lastAnonymousQuestionsInputRound)) {
+            candidates += Candidate(GameModes.ANONYMOUS_QUESTIONS_INPUT, GameConfig.WEIGHT_ANONYMOUS_QUESTIONS_INPUT) {
                 lastAnonymousQuestionsInputRound = round
                 AnonymousQuestionExplanation(getNextContent = { createAnonymousQuestionFlow(players) })
             }
         }
 
-        // Eigene Aufgaben eingeben - frühestens ROUND_CUSTOM_TASKS_INPUT Runden nach der letzten Eingabe
-        if (settings.enableCustomTasks &&
-            round - lastCustomTasksInputRound >= GameConfig.ROUND_CUSTOM_TASKS_INPUT) {
-            candidates += Candidate("CUSTOM_TASKS_INPUT", GameConfig.WEIGHT_CUSTOM_TASKS_INPUT) {
+        // Eigene Aufgaben eingeben (die Erklärung ist zugleich der Start - sie kommt immer)
+        if (settings.enableCustomTasks && inputDue(lastCustomTasksInputRound)) {
+            candidates += Candidate(GameModes.CUSTOM_TASKS_INPUT, GameConfig.WEIGHT_CUSTOM_TASKS_INPUT) {
                 lastCustomTasksInputRound = round
                 CustomTaskExplanation(onStart = { createCustomTaskPrompt(players, 0) })
             }
         }
 
-        // Wahrheit oder Pflicht - immer verfügbar; der Spieler wird erst bei Auswahl bestimmt
+        // Wahrheit oder Pflicht - der Spieler wird erst bei Auswahl bestimmt
         if (settings.enableTruthOrDare) {
-            candidates += Candidate("TRUTH_OR_DARE", GameConfig.WEIGHT_TRUTH_OR_DARE) {
+            candidates += Candidate(GameModes.TRUTH_OR_DARE, GameConfig.WEIGHT_TRUTH_OR_DARE) {
                 val player = getNextPlayer()
-                TruthOrDareChoice(
+                val choice = TruthOrDareChoice(
                     person = player,
                     onTruthSelected = { pickTruthForPerson(player) },
                     onDareSelected = {
@@ -1207,12 +1352,13 @@ object GameEngine {
                     canSelectTruth = { canSelectTruth(player) },
                     canSelectDare = { canSelectDare(player) }
                 )
+                withExplanation("TruthOrDare", choice, ::TruthOrDareExplanation)
             }
         }
 
         // Wer würde eher
-        if (settings.enableWhoWouldRather && unlocked(GameConfig.ROUND_WHO_WOULD_RATHER)) {
-            candidates += Candidate("WHO_WOULD_RATHER", GameConfig.WEIGHT_WHO_WOULD_RATHER) {
+        if (settings.enableWhoWouldRather) {
+            candidates += Candidate(GameModes.WHO_WOULD_RATHER, GameConfig.WEIGHT_WHO_WOULD_RATHER) {
                 pickUnused(structuredWhoWould, usedWhoWould) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("WhoWouldRather", WouldYouRatherContent(item.text, item.loserShots), ::WhoWouldRatherExplanation)
                 }
@@ -1220,8 +1366,8 @@ object GameEngine {
         }
 
         // Würdest du lieber A oder B
-        if (settings.enableEitherOr && unlocked(GameConfig.ROUND_EITHER_OR)) {
-            candidates += Candidate("EITHER_OR", GameConfig.WEIGHT_EITHER_OR) {
+        if (settings.enableEitherOr) {
+            candidates += Candidate(GameModes.EITHER_OR, GameConfig.WEIGHT_EITHER_OR) {
                 pickUnused(structuredEitherOr, usedEitherOr) { isCategoryMatch(it.category) }?.let { item ->
                     // %p/%q sollen in beiden Optionen dieselbe Person sein
                     val (main, partner) = if (usesFixedPlayers(item.optionA) || usesFixedPlayers(item.optionB)) {
@@ -1242,9 +1388,8 @@ object GameEngine {
         }
 
         // Bombe - sehr selten, mit Abklingzeit
-        if (settings.enableBomb && unlocked(GameConfig.ROUND_BOMB) &&
-            round - lastBombRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
-            candidates += Candidate("BOMB", GameConfig.WEIGHT_BOMB) {
+        if (settings.enableBomb && round - lastBombRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
+            candidates += Candidate(GameModes.BOMB, GameConfig.WEIGHT_BOMB) {
                 pickUnused(structuredBombs, usedBombs) { isCategoryMatch(it.category) }?.let { item ->
                     lastBombRound = round
                     val minSeconds = item.minSeconds.coerceAtLeast(1)
@@ -1261,9 +1406,8 @@ object GameEngine {
         }
 
         // Schätzfrage - sehr selten, mit Abklingzeit
-        if (settings.enableEstimates && unlocked(GameConfig.ROUND_ESTIMATE) &&
-            round - lastEstimateRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
-            candidates += Candidate("ESTIMATE", GameConfig.WEIGHT_ESTIMATE) {
+        if (settings.enableEstimates && round - lastEstimateRound >= GameConfig.RARE_MODE_COOLDOWN_ROUNDS) {
+            candidates += Candidate(GameModes.ESTIMATE, GameConfig.WEIGHT_ESTIMATE) {
                 pickUnused(structuredEstimates, usedEstimates) { isCategoryMatch(it.category) }?.let { item ->
                     lastEstimateRound = round
                     val answer = if (item.unit.isEmpty()) item.answer else "${item.answer} ${item.unit}"
@@ -1280,8 +1424,8 @@ object GameEngine {
         }
 
         // Ich hab noch nie
-        if (settings.enableNeverHaveIEver && unlocked(GameConfig.ROUND_NEVER_HAVE_I_EVER)) {
-            candidates += Candidate("NEVER_HAVE_I_EVER", GameConfig.WEIGHT_NEVER_HAVE_I_EVER) {
+        if (settings.enableNeverHaveIEver) {
+            candidates += Candidate(GameModes.NEVER_HAVE_I_EVER, GameConfig.WEIGHT_NEVER_HAVE_I_EVER) {
                 pickUnused(structuredNevers, usedNevers) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("NeverHaveIEver", NeverHaveIEverContent(item.text, item.shots), ::NeverHaveIEverExplanation)
                 }
@@ -1289,8 +1433,8 @@ object GameEngine {
         }
 
         // Trinkspiel
-        if (settings.enableDrinkingGame && unlocked(GameConfig.ROUND_DRINKING_GAME)) {
-            candidates += Candidate("DRINKING_GAME", GameConfig.WEIGHT_DRINKING_GAME) {
+        if (settings.enableDrinkingGame) {
+            candidates += Candidate(GameModes.DRINKING_GAME, GameConfig.WEIGHT_DRINKING_GAME) {
                 pickUnused(structuredDrinking, usedDrinks) { isCategoryMatch(it.category) }?.let { item ->
                     withExplanation("DrinkingGame", DrinkingGameContent(item.text, item.shots), ::DrinkingGameExplanation)
                 }
@@ -1298,8 +1442,8 @@ object GameEngine {
         }
 
         // Aufgaben
-        if (settings.enableTasks && unlocked(GameConfig.ROUND_TASKS)) {
-            candidates += Candidate("TASKS", GameConfig.WEIGHT_TASKS) {
+        if (settings.enableTasks) {
+            candidates += Candidate(GameModes.TASKS, GameConfig.WEIGHT_TASKS) {
                 pickUnused(structuredGroupTasks, usedTasks) { isCategoryMatch(it.category) }?.let { item ->
                     val content = TaskContent(replacePlaceholders(item.text), item.penaltyShots, item.penaltyRemove)
                     withExplanation("Task", content, ::TaskExplanation)
@@ -1308,8 +1452,8 @@ object GameEngine {
         }
 
         // Aufgaben auf Zeit
-        if (settings.enableTimedTasks && unlocked(GameConfig.ROUND_TIMED_TASKS)) {
-            candidates += Candidate("TIMED_TASKS", GameConfig.WEIGHT_TIMED_TASKS) {
+        if (settings.enableTimedTasks) {
+            candidates += Candidate(GameModes.TIMED_TASKS, GameConfig.WEIGHT_TIMED_TASKS) {
                 pickUnused(structuredTimed, usedTimedTasks) { isCategoryMatch(it.category) }?.let { item ->
                     val content = TimedTaskContent(replacePlaceholders(item.text), item.seconds, item.penaltyShots, item.penaltyRemove)
                     withExplanation("TimedTask", content, ::TimedTaskExplanation)
@@ -1317,9 +1461,9 @@ object GameEngine {
             }
         }
 
-        // Aufgabenketten - nur wenn gerade keine andere Kette läuft
-        if (settings.enableTasks && pendingChainSteps.isEmpty() && unlocked(GameConfig.ROUND_TASK_CHAINS)) {
-            candidates += Candidate("TASK_CHAINS", GameConfig.WEIGHT_TASK_CHAINS) {
+        // Aufgabenketten - nur wenn gerade keine andere Kette läuft; freigeschaltet mit den Aufgaben
+        if (settings.enableTasks && pendingChainSteps.isEmpty()) {
+            candidates += Candidate(GameModes.TASK_CHAINS, GameConfig.WEIGHT_TASK_CHAINS, unlockKey = GameModes.TASKS) {
                 pickUnused(structuredChains, usedChains) { isCategoryMatch(it.category) }?.let { chain ->
                     val first = startChain(chain, round)
                     withExplanation("Task", chainStepContent(first), ::TaskExplanation)
@@ -1328,8 +1472,8 @@ object GameEngine {
         }
 
         // Regeln - nur wenn gerade keine andere Regel aktiv ist
-        if (settings.enableRules && currentRule == null && unlocked(GameConfig.ROUND_RULES)) {
-            candidates += Candidate("RULES", GameConfig.WEIGHT_RULES) {
+        if (settings.enableRules && currentRule == null) {
+            candidates += Candidate(GameModes.RULES, GameConfig.WEIGHT_RULES) {
                 pickUnused(structuredRules, usedRules) { isCategoryMatch(it.category) }?.let { item ->
                     val text = replacePlaceholders(item.text)
                     val rounds = if (item.rounds > 0) item.rounds else GameConfig.DEFAULT_RULE_ROUNDS
@@ -1342,8 +1486,8 @@ object GameEngine {
         }
 
         // Geheime Abstimmung - nur wenn mindestens 3 Spieler
-        if (settings.enableSecretVoting && players.size >= 3 && unlocked(GameConfig.ROUND_SECRET_VOTING)) {
-            candidates += Candidate("SECRET_VOTING", GameConfig.WEIGHT_SECRET_VOTING) {
+        if (settings.enableSecretVoting && players.size >= 3) {
+            candidates += Candidate(GameModes.SECRET_VOTING, GameConfig.WEIGHT_SECRET_VOTING) {
                 pickUnused(structuredSecretVoting, usedSecretVoting) { isCategoryMatch(it.category) }?.let { vote ->
                     val penalty = SecretVotingPenalty(vote.penaltyShots, vote.penaltyRemove)
                     withExplanation("SecretVoting", createSecretVotingFlow(vote.question, players, penalty), ::SecretVotingExplanation)
@@ -1352,8 +1496,8 @@ object GameEngine {
         }
 
         // Geheime Umfrage (Ja/Nein) - jeder stimmt geheim ab
-        if (settings.enableSecretPolls && unlocked(GameConfig.ROUND_SECRET_POLLS)) {
-            candidates += Candidate("SECRET_POLLS", GameConfig.WEIGHT_SECRET_POLLS) {
+        if (settings.enableSecretPolls) {
+            candidates += Candidate(GameModes.SECRET_POLLS, GameConfig.WEIGHT_SECRET_POLLS) {
                 pickUnused(structuredSecretPolls, usedSecretPolls) { isCategoryMatch(it.category) }?.let { poll ->
                     withExplanation("SecretPoll", createSecretPollFlow(poll.question, players.size), ::SecretPollExplanation)
                 }
